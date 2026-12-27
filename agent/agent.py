@@ -41,15 +41,34 @@ def http_get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     return urllib.request.urlopen(req, timeout=timeout).read()
 
-# ---------------- 1) SCOUT: cari tren ----------------
-AI_TREND_TERMS = [
-    "AI tools", "ChatGPT tips", "AI gratis", "tools AI terbaru", "AI video generator",
-    "AI image generator", "prompt AI", "AI untuk bisnis", "AI coding assistant",
-    "DeepSeek", "Gemini AI", "Claude AI", "AI agent", "automation AI",
+# ---------------- 1) SCOUT: cari topik lucu kehidupan nyata ----------------
+# Prinsip: BUKAN daftar "tools AI terbaik", tapi SITUASI NYATA yang relate + lucu,
+# orangnya spesifik (ibu kos, anak SD, ojol, karyawan WFH, netizen jam 2 pagi...).
+AI_LIFE_TOPICS = [
+    "anak kos jam 11 malam baru ingat besok ada ujian, minta ChatGPT jadi guru les kilat",
+    "karyawan WFH minta AI bikinin balasan WA bos yang sopan padahal lagi mager",
+    "pacar ngambek, minta AI tuliskan chat minta maaf yang manis dan tidak kaku",
+    "ibu-ibu pakai AI buat ubah stok kulkas jadi resep masakan yang enak",
+    "bapak ojol pakai AI buat cari alasan sopan nolak orderan yang jauh",
+    "mahasiswa minta AI rangkum PDF 100 halaman jadi 5 poin sebelum masuk kelas",
+    "netizen jam 2 pagi curhat ke AI soal mantan, dijawabnya malah bikin makin baper",
+    "anak SD minta AI bikin PR matematika tapi tetap kelihatan tulisan sendiri",
+    "pemula minta AI buatkan caption Instagram biar kelihatan healing padahal di kosan",
+    "karyawan minta AI koreksi chat typo ke dosen sebelum dikirim, jantung deg-degan",
+    "cowok minta AI kasih opening chat ke gebetan yang tidak cringe",
+    "emak-emak tawar-menawar di marketplace dibantu AI, penjual sampai kewalahan",
+    "guru pakai AI bikin soal ulangan yang seru, muridnya malah ketagihan",
+    "anak kos hemat: AI disuruh atur uang 50 ribu buat seminggu, menunya mie terus",
+    "suami minta AI bikinkan puisi buat istri, hasilnya terlalu indah sampai curiga",
+    "penjual online minta AI balas komentar julid dengan jawaban kalem dan lucu",
+    "orang introvert latihan ngobrol sama AI dulu sebelum ketemu orang baru",
+    "ayah gaptek minta AI jelaskan WiFi kenapa lemot padahal baru dibayar",
+    "pelajar minta AI jadi lawan debat latihan pidato, kalah mental duluan",
+    "netizen minta AI cek apakah mimpinya semalam punya arti penting",
 ]
 
 def scout_trends():
-    """Ambil judul video trending dari YouTube RSS (kategori 28 = Science & Tech)."""
+    """Prioritas: topik kehidupan nyata yang lucu. Trending RSS hanya dipakai kalau temanya nyambung."""
     candidates = []
     for region in ("US", "ID"):
         try:
@@ -58,23 +77,31 @@ def scout_trends():
             ns = {"a": "http://www.w3.org/2005/Atom"}
             for entry in root.findall("a:entry", ns):
                 title = entry.findtext("a:title", default="", namespaces=ns).strip()
-                if any(k.lower() in title.lower() for k in ("ai", "gpt", "chatbot", "llm", "machine learning", "neural")):
+                low = title.lower()
+                # Lewati judul generik ala "5 tools AI ..." — itu yang bikin topik terasa hambar.
+                if "tools ai" in low or "ai tools" in low:
+                    continue
+                if any(k in low for k in ("ai", "gpt", "chatbot", "llm", "machine learning", "neural")):
                     candidates.append(title)
         except Exception as e:
             log(f"[scout] RSS {region} gagal: {e}")
-    # Tambahkan istilah pencarian panas sebagai fallback kandidat topik
-    pool = candidates + [f"5 tools AI {t} yang wajib dicoba" for t in AI_TREND_TERMS]
-    random.shuffle(pool)
-    return pool[0] if pool else "tools AI gratis terbaru"
+    # 1 dari 5 kesempatan pakai trending (kalau ada), sisanya topik kehidupan nyata.
+    if candidates and random.random() < 0.2:
+        return random.choice(candidates)
+    return random.choice(AI_LIFE_TOPICS)
 
 # ---------------- 2) SCRIPT ----------------
 def write_script(topic):
     prompt = (
-        f"Tulis skrip SHORTS YouTube vertikal bahasa Indonesia tentang '{topic}'. "
-        f"Tepat {MAX_SCENES} scene, tiap narration MAKSIMAL 12 kata (total video < 60 detik). "
-        "Hook harus nendang di scene 1. Balas HANYA JSON valid: "
+        f"Buat skrip SHORTS YouTube vertikal bahasa Indonesia tentang situasi lucu ini: '{topic}'. "
+        f"Tepat {MAX_SCENES} scene, tiap narration MAKSIMAL 12 kata (total < 60 detik). "
+        "Gaya: ceritanya relate kehidupan sehari-hari, ada hook di scene 1, twist/punchline lucu di akhir. "
+        "JANGAN memakai pola judul '5 tools AI ...' atau daftar tool. "
+        "Balas HANYA JSON valid: "
         '{"title":"...","scenes":[{"narration":"...","image":"..."}]}. '
-        "narration = 1 kalimat pendek. image = kata kunci pencarian foto bahasa Inggris (2-4 kata, cth: 'robot artificial intelligence')."
+        "title = judul lucu & relate (boleh pakai emoji), BUKAN daftar tools. "
+        "narration = 1 kalimat pendek per scene. "
+        "image = kata kunci pencarian foto bahasa Inggris yang menggambarkan situasinya (2-4 kata, cth: 'student studying night')."
     )
     urls = [
         "https://text.pollinations.ai/" + urllib.parse.quote(prompt) + "?model=openai",
@@ -89,14 +116,15 @@ def write_script(topic):
                 return data
         except Exception as e:
             log(f"[script] percobaan gagal: {e}")
-    # Cadangan templated (versi Shorts: 4 scene pendek)
+    # Cadangan templated (versi Shorts: situasi lucu, bukan daftar tools)
+    short_topic = topic.strip().rstrip(".")
     return {
-        "title": topic,
+        "title": "POV: " + short_topic[:70],
         "scenes": [
-            {"narration": f"5 hal AI soal {topic} yang wajib kamu tau!", "image": "robot artificial intelligence"},
-            {"narration": "Pertama, ini lagi viral banget sekarang.", "image": "person using laptop technology"},
-            {"narration": "Caranya gampang, dan gratis buat dicoba hari ini.", "image": "step by step tutorial laptop"},
-            {"narration": "Simpan video ini dan follow buat tips AI harian!", "image": "smartphone social media"},
+            {"narration": f"POV: {short_topic}!", "image": "surprised person smartphone"},
+            {"narration": "Lalu dia minta bantuan AI. Jawabannya... di luar dugaan.", "image": "person laughing phone"},
+            {"narration": "AI-nya jawab cepat, kreatif, dan agak ngaco dikit.", "image": "typing laptop night"},
+            {"narration": "Follow buat kisah AI kehidupan nyata berikutnya!", "image": "smartphone social media"},
         ],
     }
 
