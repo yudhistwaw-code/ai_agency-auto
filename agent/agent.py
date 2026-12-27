@@ -276,7 +276,8 @@ def _poly(dr, pts, fill=None, outline=None, width=3):
 
 
 def _box3d(dr, cx, cy, cz, sx, sy, sz, ax, ay, az, col, fov=1400.0, dist=2600.0, outline=None):
-    """Kotak 3D di-proyeksi (untuk kepala/badan/laptop/router). Mengembalikan titik-titiknya."""
+    """Kotak 3D diproyeksikan relatif ke titik tengahnya sendiri (cx, cy) — BUKAN ke pusat layar.
+    Bug lama: proyeksi selalu ke pusat frame sehingga isi kotak melompat jauh dari posisi aslinya."""
     hx, hy, hz = sx / 2, sy / 2, sz / 2
     raw = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
            (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
@@ -286,7 +287,7 @@ def _box3d(dr, cx, cy, cz, sx, sy, sz, ax, ay, az, col, fov=1400.0, dist=2600.0,
     for (x, y, z) in raw:
         rx, ry, rz = _rot((x, y, z), ax, ay, az)
         pts3.append((cx + rx, cy + ry, cz + rz))
-    proj = [_project(p, VW // 2, VH // 2, dist, fov) for p in pts3]
+    proj = [_project(p, cx, cy, dist, fov) for p in pts3]
     # urutkan wajah dari jauh ke dekat (painter)
     def depth(f):
         return sum(pts3[i][2] for i in f) / 4.0
@@ -303,10 +304,24 @@ def _limb(dr, p1, p2, width, col):
     dr.ellipse([p2[0] - r, p2[1] - r, p2[0] + r, p2[1] + r], fill=col)
 
 
+def draw_sphere(dr, cx, cy, r, col, outline=None):
+    """Bola 3D dengan shading radial + highlight (gaya render PNG 3D, bukan lingkaran flat)."""
+    steps = 24
+    for i in range(steps, 0, -1):
+        f = i / steps
+        rr = int(r * f)
+        shade = 1.06 - 0.5 * f
+        dr.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=_shade(col, shade))
+    hx, hy = cx - r * 0.36, cy - r * 0.4
+    hr = max(5, int(r * 0.2))
+    dr.ellipse([hx - hr, hy - int(hr * 0.7), hx + hr, hy + int(hr * 0.7)], fill=(255, 255, 255))
+    if outline:
+        dr.ellipse([cx - r, cy - r, cx + r, cy + r], outline=outline, width=4)
+
+
 def draw_character(dr, t, idx, pal, expr="happy"):
-    """Karakter low-poly 3D (ala Three.js) digambar pakai proyeksi perspektif:
-    kepala kotak + wajah, leher, badan, dua lengan bersendi (bahu-siku-tangan),
-    dua kaki bersendi (pinggul-lutut-kaki) + sepatu. Gerakan tergantung scene:
+    """Karakter gaya render PNG 3D: kepala bola membulat + wajah, badan membulat dengan shading,
+    lengan & kaki bersendi. Gerakan tergantung scene:
       scene 1 = melambai + terkejut, scene 2 = jalan/berlari di tempat,
       scene 3 = menunjuk layar/HP, scene 4 = berjoget merayakan.
     Mengembalikan posisi tangan untuk menempel prop (HP/laptop/router)."""
@@ -334,12 +349,20 @@ def draw_character(dr, t, idx, pal, expr="happy"):
             foot = (knee[0] + sgn * 30, gy - 6)
         _limb(dr, hip, knee, 52, pants)
         _limb(dr, knee, foot, 44, pants)
-        # sepatu
-        dr.rounded_rectangle([foot[0] - 42, foot[1] - 20, foot[0] + 66, foot[1] + 22], radius=16, fill=shoe)
-    # --- badan (kotak 3D) ---
+        # sepatu membulat
+        dr.rounded_rectangle([foot[0] - 38, foot[1] - 18, foot[0] + 74, foot[1] + 22], radius=18, fill=shoe)
+        dr.ellipse([foot[0] - 30, foot[1] - 24, foot[0] + 30, foot[1] + 8], fill=_shade(shoe, 1.15))
+    # --- badan membulat (tumpukan elips bershading, gaya PNG 3D) ---
     shirt = [(0, 200, 255), (255, 170, 0), (140, 220, 90), (255, 90, 180)][idx % 4]
-    _box3d(dr, cx0, (hip_y + chest_y) // 2, 0, 300, 330, 170, sway, _math.sin(t * 0.8) * 0.15, 0, shirt,
-           outline=(20, 20, 40))
+    bx, by = cx0, (hip_y + chest_y) // 2
+    for i in range(7):
+        k = i / 6.0
+        wdt = _math.sin(_math.pi * (0.1 + 0.8 * k)) * 168
+        yy = by - 168 + i * 56
+        dr.ellipse([bx - wdt, yy - 58, bx + wdt, yy + 58],
+                   fill=_shade(shirt, 0.8 + 0.3 * _math.sin(_math.pi * k)))
+    dr.ellipse([bx - 168, by - 176, bx + 168, by + 176], outline=(20, 20, 40), width=5)
+    dr.arc([bx - 78, chest_y - 8, bx + 78, chest_y + 92], start=20, end=160, fill=_shade(shirt, 0.55), width=6)
     # --- lengan bersendi ---
     # Tangan kanan tergantung scene; tangan kiri pegang prop / ikut gerakan
     sh_y = chest_y + 30
@@ -372,14 +395,13 @@ def draw_character(dr, t, idx, pal, expr="happy"):
                 ha = (el[0] - 20, el[1] + 140 + _math.sin(t * 3) * 14)
         _limb(dr, sh, el, 46, shirt)
         _limb(dr, el, ha, 40, skin)
-        # tangan/jari sederhana
-        dr.ellipse([ha[0] - 30, ha[1] - 30, ha[0] + 30, ha[1] + 30], fill=skin, outline=(120, 70, 30), width=3)
+        # tangan membulat (bola kecil bershading)
+        draw_sphere(dr, ha[0], ha[1], 33, skin, outline=(120, 70, 30))
         hands[side] = ha
-    # --- kepala kotak 3D + wajah ---
+    # --- kepala bola 3D + wajah ---
     tilt = _math.sin(t * 1.7 + idx) * 0.09 + (0.22 if idx == 0 else 0.0)
     nod = _math.sin(t * 2.6) * 0.05
-    proj, _p3 = _box3d(dr, cx0, head_cy, 0, 300, 300, 280, nod, _math.sin(t * 0.6) * 0.18, tilt, skin,
-                       outline=(120, 70, 30))
+    draw_sphere(dr, cx0, head_cy, 172, skin, outline=(120, 70, 30))
     # wajah di sisi depan (proyeksi wajah: pakai koordinat wajah relatif kepala)
     hx, hy = cx0, head_cy
     eye_y = hy - 20
@@ -412,10 +434,11 @@ def draw_character(dr, t, idx, pal, expr="happy"):
         dr.arc([hx - 34, my - 8, hx + 34, my + 26], start=20, end=160, fill=(30, 30, 30), width=7)
     else:
         dr.arc([hx - 44, my - 26, hx + 44, my + 26], start=15, end=165, fill=(30, 30, 30), width=9)
-    # rambut: potongan di atas kepala
-    dr.rounded_rectangle([hx - 158, hy - 168, hx + 158, hy - 108], radius=26, fill=(52, 32, 18))
-    dr.rounded_rectangle([hx - 158, hy - 168, hx - 90, hy + 10], radius=20, fill=(52, 32, 18))
-    dr.rounded_rectangle([hx + 90, hy - 168, hx + 158, hy + 10], radius=20, fill=(52, 32, 18))
+    # rambut: topi membulat mengikuti bentuk kepala bola
+    dr.pieslice([hx - 176, hy - 184, hx + 176, hy + 168], start=180, end=360, fill=(52, 32, 18))
+    dr.ellipse([hx - 176, hy - 184, hx + 176, hy - 40], fill=(64, 40, 22))
+    dr.rounded_rectangle([hx - 176, hy - 70, hx - 118, hy + 30], radius=24, fill=(52, 32, 18))
+    dr.rounded_rectangle([hx + 118, hy - 70, hx + 176, hy + 30], radius=24, fill=(52, 32, 18))
     # leher
     dr.rectangle([hx - 42, hy + 140, hx + 42, hy + 190], fill=_shade(skin, 0.88))
     # bayangan di tanah
