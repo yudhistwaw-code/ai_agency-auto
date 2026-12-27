@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """
 AI Agency FULL-AUTO (gratis) — dijalankan GitHub Actions tiap hari.
-Alur: cari tren -> skrip -> voiceover -> visual 3D-> render -> upload YouTube -> evaluasi.
+Membuat SHORTS YouTube vertikal 9:16 (1080x1920).
+Alur: cari tren -> skrip pendek -> voiceover -> gambar asli -> render 9:16 -> upload Shorts -> evaluasi.
 
 Env (GitHub Secrets):
   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YT_REFRESH_TOKEN
+  (opsional) PEXELS_API_KEY    : gambar asli gratis (https://www.pexels.com/api/) — tanpa ini pakai Picsum
   (opsional) WORKER_URL        : URL situs Worker (untuk log + evaluasi)
   (opsional) DRY_RUN=1         : jalankan tanpa upload (untuk tes)
 """
+
+# === FORMAT SHORTS 9:16 ===
+VW, VH = 1080, 1920          # resolusi akhir vertikal
+MAX_SCENES = 4               # Shorts ringkas: hook + 2 isi + penutup
+SHORT_MAX_SEC = 55           # jaga total < 60 detik agar lolos Shorts
 import json, os, random, subprocess, sys, textwrap, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -16,6 +23,7 @@ WORKER_URL = (os.environ.get("WORKER_URL") or "").rstrip("/")
 OUT = "out"
 os.makedirs(OUT, exist_ok=True)
 
+# ---------------- logging ke Worker (opsional) ----------------
 def log(msg):
     print(msg, flush=True)
     if WORKER_URL:
@@ -33,6 +41,7 @@ def http_get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     return urllib.request.urlopen(req, timeout=timeout).read()
 
+# ---------------- 1) SCOUT: cari tren ----------------
 AI_TREND_TERMS = [
     "AI tools", "ChatGPT tips", "AI gratis", "tools AI terbaru", "AI video generator",
     "AI image generator", "prompt AI", "AI untuk bisnis", "AI coding assistant",
@@ -40,6 +49,7 @@ AI_TREND_TERMS = [
 ]
 
 def scout_trends():
+    """Ambil judul video trending dari YouTube RSS (kategori 28 = Science & Tech)."""
     candidates = []
     for region in ("US", "ID"):
         try:
@@ -52,16 +62,19 @@ def scout_trends():
                     candidates.append(title)
         except Exception as e:
             log(f"[scout] RSS {region} gagal: {e}")
+    # Tambahkan istilah pencarian panas sebagai fallback kandidat topik
     pool = candidates + [f"5 tools AI {t} yang wajib dicoba" for t in AI_TREND_TERMS]
     random.shuffle(pool)
     return pool[0] if pool else "tools AI gratis terbaru"
 
+# ---------------- 2) SCRIPT ----------------
 def write_script(topic):
     prompt = (
-        f"Tulis skrip video YouTube bahasa Indonesia tentang '{topic}'. "
-        "Bagi jadi 5 scene. Balas HANYA JSON valid: "
+        f"Tulis skrip SHORTS YouTube vertikal bahasa Indonesia tentang '{topic}'. "
+        f"Tepat {MAX_SCENES} scene, tiap narration MAKSIMAL 12 kata (total video < 60 detik). "
+        "Hook harus nendang di scene 1. Balas HANYA JSON valid: "
         '{"title":"...","scenes":[{"narration":"...","image":"..."}]}. '
-        "narration = 1-2 kalimat narasi. image = prompt gambar bahasa Inggris."
+        "narration = 1 kalimat pendek. image = kata kunci pencarian foto bahasa Inggris (2-4 kata, cth: 'robot artificial intelligence')."
     )
     urls = [
         "https://text.pollinations.ai/" + urllib.parse.quote(prompt) + "?model=openai",
@@ -76,25 +89,27 @@ def write_script(topic):
                 return data
         except Exception as e:
             log(f"[script] percobaan gagal: {e}")
+    # Cadangan templated (versi Shorts: 4 scene pendek)
     return {
         "title": topic,
         "scenes": [
-            {"narration": f"Halo semua! Hari ini kita bahas {topic}. Simak sampai selesai ya.", "image": "modern AI studio"},
-            {"narration": "Pertama, mari kita lihat kenapa topik ini sedang ramai dibicarakan.", "image": "technology trends graph"},
-            {"narration": "Berikut langkah praktisnya, satu per satu, supaya kamu bisa langsung coba.", "image": "step by step tutorial"},
-            {"narration": "Dan ini hasilnya kalau dilakukan dengan benar — hemat waktu dan efisien.", "image": "successful result screen"},
-            {"narration": f"Itu tadi rangkuman {topic}. Kalau bermanfaat, subscribe ya!", "image": "youtube outro"},
+            {"narration": f"5 hal AI soal {topic} yang wajib kamu tau!", "image": "robot artificial intelligence"},
+            {"narration": "Pertama, ini lagi viral banget sekarang.", "image": "person using laptop technology"},
+            {"narration": "Caranya gampang, dan gratis buat dicoba hari ini.", "image": "step by step tutorial laptop"},
+            {"narration": "Simpan video ini dan follow buat tips AI harian!", "image": "smartphone social media"},
         ],
     }
 
+# ---------------- 3) VOICEOVER (Edge-TTS -> gTTS -> diam, tidak pernah gagal total) ----------------
 def _silent_mp3(text, voice_file):
     dur = max(3.0, len(text.split()) / 2.2)
-    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=mono",
                     "-t", f"{dur:.1f}", "-c:a", "libmp3lame", voice_file],
                    check=True, capture_output=True, timeout=120)
 
 def voiceover(text, voice_file, voice="id-ID-ArdiNeural"):
     last_err = ""
+    # 1) Edge-TTS (suara natural)
     for attempt in range(2):
         try:
             subprocess.run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text,
@@ -103,12 +118,14 @@ def voiceover(text, voice_file, voice="id-ID-ArdiNeural"):
         except Exception as e:
             last_err = str(e)[:200]
     log(f"[voiceover] Edge-TTS gagal ({last_err}) -> coba gTTS")
+    # 2) gTTS (Google Translate TTS, gratis tanpa key)
     try:
         from gtts import gTTS
         gTTS(text=text, lang="id").save(voice_file)
         return
     except Exception as e:
         log(f"[voiceover] gTTS gagal ({str(e)[:200]}) -> audio diam")
+    # 3) Diam (durasi mengikuti panjang narasi) — video tetap jadi, tidak berhenti
     _silent_mp3(text, voice_file)
 
 def audio_duration(path):
@@ -119,13 +136,65 @@ def audio_duration(path):
     except Exception:
         return 5.0
 
-def fetch_image(prompt, out_path, seed):
-    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt)
-           + f"?width=1280&height=720&seed={seed}&nologo=true")
-    data = http_get(url, timeout=120)
+# ---------------- 4) VISUAL: gambar asli vertikal ----------------
+# Urutan: Pexels (kalau PEXELS_API_KEY diisi) -> Pollinations -> Picsum foto asli -> warna solid.
+def _save(url, out_path, timeout=60, headers=None):
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": "Mozilla/5.0"})
     with open(out_path, "wb") as f:
-        f.write(data)
+        f.write(urllib.request.urlopen(req, timeout=timeout).read())
 
+def _fetch_pexels(query, out_path, seed):
+    key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("PEXELS_API_KEY kosong")
+    api = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
+        {"query": query, "orientation": "portrait", "per_page": 8, "size": "large"})
+    req = urllib.request.Request(api, headers={"Authorization": key, "User-Agent": "Mozilla/5.0"})
+    data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore"))
+    photos = data.get("photos") or []
+    if not photos:
+        raise RuntimeError("Pexels kosong")
+    pick = photos[seed % len(photos)]
+    src = pick.get("src") or {}
+    url = src.get("portrait") or src.get("large2x") or src.get("large")
+    if not url:
+        raise RuntimeError("Pexels src kosong")
+    _save(url, out_path, timeout=90)
+    return "pexels"
+
+def _fetch_pollinations(prompt, out_path, seed):
+    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt + ", vertical portrait photo, 9:16")
+           + f"?width=720&height=1280&seed={seed}&nologo=true")
+    _save(url, out_path, timeout=120)
+    return "pollinations"
+
+def _fetch_picsum(out_path, seed):
+    # Foto asli gratis tanpa API key (Unsplash source). Selalu tersedia.
+    _save(f"https://picsum.photos/seed/aiagency{seed}/1080/1920", out_path, timeout=60)
+    return "picsum"
+
+def _fetch_solid(out_path, color="0x1e3a8a"):
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                    f"color=c={color}:s={VW}x{VH}:d=1", "-frames:v", "1", out_path],
+                   check=True, capture_output=True, timeout=60)
+    return "solid"
+
+def fetch_image(prompt, out_path, seed):
+    """Coba sumber gambar asli satu per satu; terakhir warna solid. Tidak pernah gagal total."""
+    errors = []
+    for name, fn in (("pexels", lambda: _fetch_pexels(prompt, out_path, seed)),
+                     ("pollinations", lambda: _fetch_pollinations(prompt, out_path, seed)),
+                     ("picsum", lambda: _fetch_picsum(out_path, seed))):
+        try:
+            src = fn()
+            log(f"[gambar] scene pakai {src}: {prompt!r}")
+            return src
+        except Exception as e:
+            errors.append(f"{name}: {str(e)[:80]}")
+    log("[gambar] semua sumber asli gagal (" + " | ".join(errors) + ") -> warna solid")
+    return _fetch_solid(out_path)
+
+# ---------------- 5) RENDER ffmpeg (ken burns + teks narasi) ----------------
 def wrap_text(text, width=42):
     return "\n".join(textwrap.wrap(text, width=width))
 
@@ -135,20 +204,30 @@ def run_ffmpeg(cmd, label):
         tail = "\n".join((r.stderr or "").splitlines()[-25:])
         raise RuntimeError(f"ffmpeg gagal di {label}:\n{tail}")
 
+def clean_caption(text):
+    """Narasi -> teks aman drawtext, sudah di-wrap per baris pendek."""
+    t = (text.replace("'", "’").replace(":", "：").replace("%", " persen ")
+             .replace("\\", "").replace("\n", " "))
+    return "\n".join(textwrap.wrap(t, width=26)) + "\n"
+
 def render_scene(img, audio, narration, idx, out_path):
     dur = audio_duration(audio)
-    safe = narration.replace("'", "’").replace(":", "：")
+    txtfile = os.path.join(OUT, f"cap{idx}.txt")
+    with open(txtfile, "w", encoding="utf-8") as f:
+        f.write(clean_caption(narration))
+    # Caption di tengah-bawah (aman dari UI Shorts), font agak besar karena vertikal.
     drawtext = (
-        f"drawtext=text='{safe}':fontcolor=white:fontsize=34:line_spacing=8:"
-        f"box=1:boxcolor=black@0.55:boxborderw=14:x=(w-text_w)/2:y=h-140"
+        f"drawtext=textfile='{txtfile}':fontcolor=white:fontsize=54:line_spacing=12:"
+        f"box=1:boxcolor=black@0.55:boxborderw=22:x=(w-text_w)/2:y=h-520"
     )
     vf = (
-        f"scale=1600:900:force_original_aspect_ratio=increase,crop=1600:900,"
-        f"zoompan=z='min(zoom+0.0012,1.25)':d={int(dur*30)}:s=1280x720:fps=30,{drawtext}"
+        f"scale={VW*2}:{VH*2}:force_original_aspect_ratio=increase,crop={VW*2}:{VH*2},"
+        f"zoompan=z='min(zoom+0.0015,1.3)':d={int(dur*30)}:s={VW}x{VH}:fps=30,{drawtext}"
     )
     run_ffmpeg(["ffmpeg", "-y", "-loop", "1", "-i", img, "-i", audio,
                 "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a",
-                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", out_path],
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", out_path],
                f"render scene {idx+1}")
 
 def concat_scenes(parts, final_mp4):
@@ -161,18 +240,23 @@ def concat_scenes(parts, final_mp4):
                "penggabungan scene")
 
 def make_thumbnail(img, title, out_path):
-    t = title.replace("'", "’").replace(":", "：").replace("%", " persen ").replace("\\", "")[:60]
-    vf = (f"scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
-          f"drawtext=text='{t}':fontcolor=yellow:fontsize=72:"
-          f"box=1:boxcolor=black@0.6:boxborderw=18:x=(w-text_w)/2:y=(h-text_h)/2")
+    # Shorts: thumbnail vertikal dari frame pertama (cukup 1080x1920 apa adanya + judul).
+    tf = os.path.join(OUT, "thumb_title.txt")
+    t = title.replace("'", "’").replace(":", "：").replace("%", " persen ").replace("\\", "")
+    with open(tf, "w", encoding="utf-8") as f:
+        f.write("\n".join(textwrap.wrap(t, width=20)) + "\n")
+    vf = (f"scale={VW}:{VH}:force_original_aspect_ratio=increase,crop={VW}:{VH},"
+          f"drawtext=textfile='{tf}':fontcolor=yellow:fontsize=90:line_spacing=14:"
+          f"box=1:boxcolor=black@0.6:boxborderw=24:x=(w-text_w)/2:y=180")
     try:
         run_ffmpeg(["ffmpeg", "-y", "-i", img, "-vf", vf, "-frames:v", "1", out_path], "thumbnail")
     except Exception as e:
         log(f"[thumbnail] versi teks gagal ({str(e)[:150]}) -> thumbnail tanpa teks")
         run_ffmpeg(["ffmpeg", "-y", "-i", img, "-vf",
-                    "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+                    f"scale={VW}:{VH}:force_original_aspect_ratio=increase,crop={VW}:{VH}",
                     "-frames:v", "1", out_path], "thumbnail-polosan")
 
+# ---------------- 6) UPLOAD YouTube ----------------
 def upload_youtube(mp4, thumb, title, description):
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
@@ -186,11 +270,13 @@ def upload_youtube(mp4, thumb, title, description):
         token_uri="https://oauth2.googleapis.com/token",
     )
     yt = build("youtube", "v3", credentials=creds)
+    # Shorts dikenali YouTube dari video vertikal <= 60 detik + #Shorts di judul/deskripsi.
+    short_title = ("#Shorts " + title)[:100]
     body = {
         "snippet": {
-            "title": title[:100],
+            "title": short_title,
             "description": description[:4800],
-            "tags": ["AI", "tools AI", "artificial intelligence", "tutorial AI", "AI gratis"],
+            "tags": ["Shorts", "AI", "tools AI", "artificial intelligence", "tutorial AI", "AI gratis"],
             "categoryId": "28",
         },
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
@@ -209,13 +295,16 @@ def upload_youtube(mp4, thumb, title, description):
         log(f"[thumbnail] gagal set: {e}")
     return video_id
 
-def evaluate():
+# ---------------- 7) EVALUASI: baca statistik, simpan preferensi ----------------
+def evaluate(video_id=""):
     if not WORKER_URL:
         return
     try:
-        req = urllib.request.Request(WORKER_URL + "/api/agent/evaluate", method="POST",
-                                       data=b"{}", headers={"Content-Type": "application/json"})
+        payload = json.dumps({"videoId": video_id}).encode()
+        req = urllib.request.Request(WORKER_URL + "/api/agent/evaluate", method="POST", data=payload,
+                                       headers={"Content-Type": "application/json", "User-Agent": "agent/1.0"})
         urllib.request.urlopen(req, timeout=30).read()
+        log("[evaluasi] tercatat di dashboard")
     except Exception as e:
         log(f"[evaluasi] gagal: {e}")
 
@@ -230,6 +319,7 @@ def drawtext_ok():
     r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30)
     return "drawtext" in (r.stdout or "")
 
+# ---------------- MAIN ----------------
 def main():
     log("=== AI Agency run dimulai ===")
     log(f"[env] ffmpeg: {ffmpeg_version()} | drawtext={'OK' if drawtext_ok() else 'TIDAK ADA'} | python {sys.version.split()[0]}")
@@ -239,40 +329,38 @@ def main():
     title = data.get("title") or topic
     log(f"[script] judul: {title} ({len(data['scenes'])} scene)")
 
+    scenes = data["scenes"][:MAX_SCENES]
     voice = random.choice(["id-ID-ArdiNeural", "id-ID-GadisNeural"])
     parts = []
-    for i, s in enumerate(data["scenes"]):
+    total_dur = 0.0
+    for i, s in enumerate(scenes):
         img = os.path.join(OUT, f"scene{i}.jpg")
         wav = os.path.join(OUT, f"scene{i}.mp3")
         seg = os.path.join(OUT, f"seg{i}.mp4")
-        log(f"[scene {i+1}] gambar + voiceover…")
-        try:
-            fetch_image(s.get("image", "AI technology"), img, seed=100 + i)
-        except Exception as e:
-            log(f"[scene {i+1}] gambar gagal ({e}) -> gambar cadangan")
-            subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
-                            "color=c=0x1e3a8a:s=1280x720:d=1", "-frames:v", "1", img],
-                           check=True, capture_output=True, timeout=60)
+        log(f"[scene {i+1}/{len(scenes)}] gambar asli + voiceover…")
+        fetch_image(s.get("image", "artificial intelligence robot"), img, seed=100 + i)
         voiceover(s["narration"], wav, voice)
+        total_dur += audio_duration(wav)
         render_scene(img, wav, s["narration"], i, seg)
         parts.append(seg)
+    log(f"[durasi] total ±{total_dur:.0f} detik (batas Shorts {SHORT_MAX_SEC})")
 
     final_mp4 = os.path.join(OUT, "final.mp4")
     concat_scenes(parts, final_mp4)
     thumb = os.path.join(OUT, "thumbnail.jpg")
     make_thumbnail(os.path.join(OUT, "scene0.jpg"), title, thumb)
-    log("[render] final.mp4 + thumbnail selesai")
+    log("[render] Shorts 9:16 final.mp4 + thumbnail selesai")
 
     if DRY_RUN:
         log("[dry-run] selesai tanpa upload.")
         return
 
-    desc = (f"{title}\n\nVideo otomatis dari AI Agency.\n\n#AI #ArtificialIntelligence #ToolsAI\n"
+    desc = (f"{title}\n\nShorts otomatis dari AI Agency — tips AI tiap hari.\n\n#Shorts #AI #ArtificialIntelligence #ToolsAI\n"
             f"Dibuat otomatis pada {datetime.now(timezone.utc).date()}")
     video_id = upload_youtube(final_mp4, thumb, title, desc)
     url = f"https://youtu.be/{video_id}"
-    log(f"[upload] LIVE: {url}")
-    evaluate()
+    log(f"[upload] LIVE Shorts: {url}")
+    evaluate(video_id)
     log("=== AI Agency run selesai ===")
 
 if __name__ == "__main__":
