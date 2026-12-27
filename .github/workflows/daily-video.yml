@@ -11,7 +11,7 @@ on:
 jobs:
   buat-video:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -20,11 +20,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install ffmpeg + dependensi
+      - name: Setup Node (untuk renderer Three.js headless)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install ffmpeg + dependensi Python & Node
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          # library GUI untuk Chromium headless (SwiftShader/WebGL di runner tanpa GPU)
+          sudo apt-get install -y -qq ffmpeg libatk-bridge2.0-0 libatk1.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3
           python3 -m pip install -q -r agent/requirements.txt
+          cd agent/three && npm ci --ignore-scripts=false || npm install
 
       - name: Jalankan AI Agency
         env:
