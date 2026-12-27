@@ -2,8 +2,10 @@ name: AI Agency — Video Harian Full Auto
 
 on:
   schedule:
-    # Setiap hari 02:00 UTC = 09:00 WIB (gratis, tanpa server)
-    - cron: "0 2 * * *"
+    # 3x sehari (WIB = UTC+7): 09:00 pagi, 13:00 siang, 17:00 sore — gratis, tanpa server
+    - cron: "0 2 * * *"    # 09:00 WIB
+    - cron: "0 6 * * *"    # 13:00 WIB
+    - cron: "0 10 * * *"   # 17:00 WIB
   workflow_dispatch: {}   # tombol "Run workflow" untuk tes manual
 
 jobs:
