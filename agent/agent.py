@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """
-AI Agency FULL-AUTO (gratis) — dijalankan GitHub Actions tiap hari.
-Membuat SHORTS YouTube vertikal 9:16 (1080x1920).
-Alur: cari tren -> skrip pendek -> voiceover -> gambar asli -> render 9:16 -> upload Shorts -> evaluasi.
+AI Agency FULL-AUTO (gratis) — dijalankan GitHub Actions 3x sehari.
+Tema video: kehidupan nyata + fakta menarik dunia (TANPA tema AI/teknologi).
+Membuat SHORTS YouTube vertikal 9:16 (1080x1920) dengan KARAKTER THREE.JS ASLI
+yang dirender headless (Node + Puppeteer/Chromium) dari agent/three/.
+Alur: cari tren -> skrip pendek -> voiceover -> render karakter 3D -> upload Shorts -> evaluasi.
+Fallback foto+ken burns hanya dipakai kalau renderer Three.js gagal di environment tsb.
 
 Env (GitHub Secrets):
   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YT_REFRESH_TOKEN
   (opsional) PEXELS_API_KEY    : hanya untuk fallback foto. Penerbitan key baru lagi pause.
-  (opsional) USE_ANIMATION=0   : matikan animasi 3D, pakai foto asli (default: animasi ON)
+  (opsional) USE_ANIMATION=0   : matikan animasi 3D Three.js, pakai foto asli (default: ON)
   (opsional) WORKER_URL        : URL situs Worker (untuk log + evaluasi)
   (opsional) DRY_RUN=1         : jalankan tanpa upload (untuk tes)
 """
@@ -42,34 +45,53 @@ def http_get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     return urllib.request.urlopen(req, timeout=timeout).read()
 
-# ---------------- 1) SCOUT: cari topik lucu kehidupan nyata ----------------
-# Prinsip: BUKAN daftar "tools AI terbaik", tapi SITUASI NYATA yang relate + lucu,
-# orangnya spesifik (ibu kos, anak SD, ojol, karyawan WFH, netizen jam 2 pagi...).
-AI_LIFE_TOPICS = [
-    "anak kos jam 11 malam baru ingat besok ada ujian, minta ChatGPT jadi guru les kilat",
-    "karyawan WFH minta AI bikinin balasan WA bos yang sopan padahal lagi mager",
-    "pacar ngambek, minta AI tuliskan chat minta maaf yang manis dan tidak kaku",
-    "ibu-ibu pakai AI buat ubah stok kulkas jadi resep masakan yang enak",
-    "bapak ojol pakai AI buat cari alasan sopan nolak orderan yang jauh",
-    "mahasiswa minta AI rangkum PDF 100 halaman jadi 5 poin sebelum masuk kelas",
-    "netizen jam 2 pagi curhat ke AI soal mantan, dijawabnya malah bikin makin baper",
-    "anak SD minta AI bikin PR matematika tapi tetap kelihatan tulisan sendiri",
-    "pemula minta AI buatkan caption Instagram biar kelihatan healing padahal di kosan",
-    "karyawan minta AI koreksi chat typo ke dosen sebelum dikirim, jantung deg-degan",
-    "cowok minta AI kasih opening chat ke gebetan yang tidak cringe",
-    "emak-emak tawar-menawar di marketplace dibantu AI, penjual sampai kewalahan",
-    "guru pakai AI bikin soal ulangan yang seru, muridnya malah ketagihan",
-    "anak kos hemat: AI disuruh atur uang 50 ribu buat seminggu, menunya mie terus",
-    "suami minta AI bikinkan puisi buat istri, hasilnya terlalu indah sampai curiga",
-    "penjual online minta AI balas komentar julid dengan jawaban kalem dan lucu",
-    "orang introvert latihan ngobrol sama AI dulu sebelum ketemu orang baru",
-    "ayah gaptek minta AI jelaskan WiFi kenapa lemot padahal baru dibayar",
-    "pelajar minta AI jadi lawan debat latihan pidato, kalah mental duluan",
-    "netizen minta AI cek apakah mimpinya semalam punya arti penting",
+# ---------------- 1) SCOUT: kehidupan nyata + fakta menarik dunia ----------------
+# Prinsip: TIDAK ADA kata AI/teknologi di tema sama sekali. Isinya murni
+# momen hidup manusia yang relatable (akhir bulan, ibu, kos, ojol, gaji,
+# macet, hujan, orang tua, anak rantau) dicampur fakta menarik dunia nyata.
+# Hook boleh pakai angka (uang/waktu/jarak) karena hidup nyata memang angka,
+# tapi angka itu harus angka kehidupan manusia (tanggal 28, jam 2 pagi, selisih 5 ribu).
+HUMAN_TOPICS = [
+    "anak kos di tanggal 28: beras tinggal segenggam, mie instan sisa dua, tapi tetap pura-pura baik-baik saja di depan ibu di telepon",
+    "ojol narik hujan-hujanan demi orderan terakhir, pulang-pulang celananya basah dan anaknya sudah tidur nungguin di teras",
+    "anak rantau nelpon ibu cuma mau bilang baik-baik saja, padahal semalam habis nangis diam-diam di kos karena rindu rumah",
+    "ibu pagi-pagi sudah masak untuk lima orang, tapi makannya terakhir — dan itu sudah biasa dari dulu",
+    "gaji tanggal 1 berasa orang kaya, tanggal 15 mulai diam, tanggal 28 sisa saldo cuma cukup buat beli bensin dan doa",
+    "ayah pensiun tiap pagi tetap bangun jam lima, duduk di teras, pura-pura sibuk padahal cuma kangen masa kerjanya",
+    "mahasiswa skripsi revisi ketujuh malam ini: dosen bilang tambahkan referensi, laptop bilang baterai low, mata bilang sudah menyerah",
+    "karyawan lembur sampai jam sebelas malam, di parkiran cuma ada motornya dan satu-satunya lampu yang belum mati",
+    "token listrik bunyi jam dua pagi, anak kos langsung bangun, isi ulang pakai sisa uang jajan minggu ini",
+    "bapak ojol dapat orderan jauh pas hujan, di-cancel berkali-kali, tapi tetap senyum bilang rezeki tidak boleh ditolak",
+    "cewek habis putus minta temannya temani ke warung kopi, bukan buat minum, cuma biar malamnya tidak sepi",
+    "ibu-ibu antri sembako sebelum subuh, tawar-menawar karena selisih lima ribu bisa buat beli tempe tambahan",
+    "anak pertama yang jadi tulang punggung keluarga: adik butuh, ibu butuh, dirinya terakhir — dan dia tetap bilang sanggup",
+    "kasur kos bocor pas hujan deras, pagi paginya bantalnya lembap tapi tetap dipakai tidur siang karena itu satu-satunya kasur",
+    "motor mogok di tengah jalan macet, didorong sendirian sambil nahan malu dan nahan harapan ada yang berhenti",
+    "pelamar kerja pertama kali: CV sudah bagus, tapi yang ditanya malah 'bisa kerja di bawah tekanan?' — padahal dia belum biasa",
+    "penjual warung kopi langganan yang hafal pesanan semua orang, tapi tidak pernah ada yang tanya dia mau pesan apa",
+    "pasangan muda baru nikah: gaji dua-duanya digabung tetap habis di kontrakan, tapi berdebatnya soal hal kecil yang lucu",
+    "nenek penjual sayur keliling yang tetap jalan pagi-pagi meski lututnya sakit, karena berhenti berarti berhenti makan",
+    "anak sekolah jalan kaki jauh ke sekolah tanpa mengeluh, sepatunya bolong tapi semangatnya tidak",
+    "suami yang pura-pura sudah makan di luar, padahal rela malam ini kelaparan demi uang kontrakan tidak kurang",
+    "karyawan yang resign bukan karena gaji kecil, tapi karena tidak pernah sempat makan siang bareng anaknya",
+    "teman SMA yang grup WhatsApp-nya sepi sebulan penuh, lalu tiba-tiba ramai hanya karena satu orang ulang tahun",
+    "ayah gaptek yang diam-diam belajar video call berkali-kali cuma supaya bisa lihat wajah cucunya tanpa malu-maluin",
+    # --- fakta menarik dunia nyata (bukan soal teknologi) ---
+    "gurita punya tiga jantung dan darahnya berwarna biru — dan dua pertiga otaknya bukan di kepala, tapi di lengan-lengannya",
+    "madagascar tidak punya satu pun lampu lalu lintas di seluruh negaranya — semua jalan raya diatur manusia dan kebiasaan",
+    "wombat pup-nya berbentuk kubus sempurna — satu-satunya hewan di dunia yang kotorannya kotak, bukan bulet",
+    "ada danau di Indonesia yang warnanya bisa berubah-ubah: kadang hijau toska, kadang merah muda, tergantung musim dan alga di dalamnya",
+    "banana sebenarnya berry, tapi stroberi bukan berry — dunia buah-buahan ternyata berbohong selama ini",
+    "di Islandia, hampir tidak ada nyamuk — dinginnya yang ekstrem membuat nyamuk tidak bisa berkembang biak di sana",
+    "pohon trembesi di satu tempat bisa menaungi area seluas lapangan bola, dan usianya bisa lebih tua dari desa di sekitarnya",
+    "udang ronggeng (mantis shrimp) bisa memukul secepat peluru — pukulyang cuma 50 milidetik itu sampai bikin air mendidih sesaat di sekitarnya",
+    "ada 1 pulau di Indonesia yang punya pasir warna pink karena campuran koral merah yang hancur halus selama ribuan tahun",
+    "ayam bisa bermimpi saat tidur, sama seperti manusia — dan mereka juga bisa cemburu, takut, dan mengingat wajah manusia",
+    "bumi berputar lebih lambat sekarang dibanding jutaan tahun lalu — satu hari di zaman dinosaurus cuma 23 jam lebih dikit",
 ]
 
 def scout_trends():
-    """Prioritas: topik kehidupan nyata yang lucu. Trending RSS hanya dipakai kalau temanya nyambung."""
+    """Prioritas: momen manusia yang relatable. Trending hanya kalau temanya kehidupan nyata."""
     candidates = []
     for region in ("US", "ID"):
         try:
@@ -79,30 +101,35 @@ def scout_trends():
             for entry in root.findall("a:entry", ns):
                 title = entry.findtext("a:title", default="", namespaces=ns).strip()
                 low = title.lower()
-                # Lewati judul generik ala "5 tools AI ..." — itu yang bikin topik terasa hambar.
-                if "tools ai" in low or "ai tools" in low:
+                # Lewati daftar tools/tech generik — yang bikin topik terasa hambar.
+                if any(k in low for k in ("tools ai", "ai tools", "top 10", "best ai")):
                     continue
-                if any(k in low for k in ("ai", "gpt", "chatbot", "llm", "machine learning", "neural")):
+                # Ambil yang terasa manusiawi: keluarga, kerja, uang, sekolah, jalan, hujan, dll.
+                if any(k in low for k in ("mom", "dad", "family", "ibu", "ayah", "kerja", "gaji", "kos", "uang", "hujan", "sekolah", "anak", "istri", "suami", "pacar", "teman", "hidup", "life", "money", "rent", "work", "school", "home")):
                     candidates.append(title)
         except Exception as e:
             log(f"[scout] RSS {region} gagal: {e}")
-    # 1 dari 5 kesempatan pakai trending (kalau ada), sisanya topik kehidupan nyata.
+    # 1 dari 5 kesempatan pakai trending manusiawi (kalau ada), sisanya momen hidup dari bank topik.
     if candidates and random.random() < 0.2:
         return random.choice(candidates)
-    return random.choice(AI_LIFE_TOPICS)
+    return random.choice(HUMAN_TOPICS)
 
 # ---------------- 2) SCRIPT ----------------
 def write_script(topic):
     prompt = (
-        f"Buat skrip SHORTS YouTube vertikal bahasa Indonesia tentang situasi lucu ini: '{topic}'. "
+        f"Buat skrip SHORTS YouTube vertikal bahasa Indonesia tentang MOMEN HIDUP MANUSIA yang relatable ini: '{topic}'. "
         f"Tepat {MAX_SCENES} scene, tiap narration MAKSIMAL 12 kata (total < 60 detik). "
-        "Gaya: ceritanya relate kehidupan sehari-hari, ada hook di scene 1, twist/punchline lucu di akhir. "
-        "JANGAN memakai pola judul '5 tools AI ...' atau daftar tool. "
+        "Gaya: ceritakan MANUSIANYA dulu — perasaannya, perjuangannya, humor kecilnya. "
+        "Scene 1 = hook yang bikin orang langsung merasa 'ih, itu gue banget'. "
+        "Scene tengah = momennya makin terasa (capeknya, lucunya, harunya). "
+        "Scene terakhir = penutup hangat atau punchline kecil yang bikin senyum/narik napas. "
+        "DILARANG menyebut AI, teknologi, aplikasi, atau tools sama sekali — topiknya murni kehidupan manusia / fakta dunia nyata. "
+        "JANGAN memakai pola judul daftar tool atau penjelasan teknologi. "
         "Balas HANYA JSON valid: "
         '{"title":"...","scenes":[{"narration":"...","image":"..."}]}. '
-        "title = judul lucu & relate (boleh pakai emoji), BUKAN daftar tools. "
-        "narration = 1 kalimat pendek per scene. "
-        "image = kata kunci pencarian foto bahasa Inggris yang menggambarkan situasinya (2-4 kata, cth: 'student studying night')."
+        "title = judul tentang hidup manusia / fakta menarik (boleh pakai emoji), sama sekali tidak ada kata AI/teknologi. "
+        "narration = 1 kalimat pendek per scene, sudut orang pertama atau POV. "
+        "image = kata kunci pencarian foto bahasa Inggris yang menggambarkan situasinya (2-4 kata, cth: 'tired student night')."
     )
     urls = [
         "https://text.pollinations.ai/" + urllib.parse.quote(prompt) + "?model=openai",
@@ -117,15 +144,15 @@ def write_script(topic):
                 return data
         except Exception as e:
             log(f"[script] percobaan gagal: {e}")
-    # Cadangan templated (versi Shorts: situasi lucu, bukan daftar tools)
+    # Cadangan templated (versi Shorts: momen manusia / fakta dunia nyata)
     short_topic = topic.strip().rstrip(".")
     return {
         "title": "POV: " + short_topic[:70],
         "scenes": [
-            {"narration": f"POV: {short_topic}!", "image": "surprised person smartphone"},
-            {"narration": "Lalu dia minta bantuan AI. Jawabannya... di luar dugaan.", "image": "person laughing phone"},
-            {"narration": "AI-nya jawab cepat, kreatif, dan agak ngaco dikit.", "image": "typing laptop night"},
-            {"narration": "Follow buat kisah AI kehidupan nyata berikutnya!", "image": "smartphone social media"},
+            {"narration": f"POV: {short_topic}!", "image": "tired person night city"},
+            {"narration": "Capeknya nyata, tapi tetap dijalani—karena hidup memang begitu.", "image": "person walking alone evening"},
+            {"narration": "Di tengah capek itu, ada satu hal kecil yang bikin tetap kuat.", "image": "warm family moment home"},
+            {"narration": "Kalau ini juga ceritamu, kamu tidak sendirian.", "image": "friends smiling together"},
         ],
     }
 
@@ -225,346 +252,47 @@ def _fetch_solid(out_path, color="0x1e3a8a"):
                    check=True, capture_output=True, timeout=60)
     return "solid"
 
-# ---------------- 4b) ANIMASI 3D ala Three.js (Python + Pillow, tanpa browser) ----------------
-# Kubus wireframe berputar (proyeksi perspektif asli), orb mengorbit, grid lantai bergerak,
-# dan partikel melayang. Tidak butuh internet sama sekali -> tidak bisa gagal karena API.
-import math as _math
-import random as _random
+# ---------------- 4b) ANIMASI 3D Three.js ASLI (headless Chromium via Node) ----------------
+# Frame dirender Three.js sungguhan oleh agent/three/render.mjs (karakter yang sama
+# persis dengan preview dashboard), lalu digabung ffmpeg. Tidak ada Pillow lagi.
+# Kalau Node/renderer tidak tersedia, main() otomatis jatuh ke foto + ken burns.
+import shutil as _shutil
 
-PALETTES = [
-    {"bg1": (10, 8, 32), "bg2": (24, 10, 48), "cube": (0, 240, 255), "accent": (255, 0, 200), "grid": (120, 40, 180)},
-    {"bg1": (4, 18, 24), "bg2": (8, 36, 44), "cube": (0, 255, 170), "accent": (255, 210, 0), "grid": (20, 120, 110)},
-    {"bg1": (26, 8, 20), "bg2": (44, 12, 30), "cube": (255, 170, 0), "accent": (0, 200, 255), "grid": (150, 40, 90)},
-    {"bg1": (8, 10, 30), "bg2": (12, 24, 60), "cube": (170, 120, 255), "accent": (0, 255, 200), "grid": (70, 60, 190)},
-]
+THREE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "three")
 
-
-def _rot(p, ax, ay, az):
-    x, y, z = p
-    cx, sx = _math.cos(ax), _math.sin(ax)
-    y, z = y * cx - z * sx, y * sx + z * cx
-    cy, sy = _math.cos(ay), _math.sin(ay)
-    x, z = x * cy + z * sy, -x * sy + z * cy
-    cz, sz = _math.cos(az), _math.sin(az)
-    x, y = x * cz - y * sz, x * sz + y * cz
-    return (x, y, z)
-
-
-def _project(p, cx, cy, dist, fov):
-    x, y, z = p
-    s = fov / (dist - z)
-    return (cx + x * s, cy + y * s)
-
-
-def _lerp(a, b, k):
-    return a + (b - a) * k
-
-
-def _mix(c1, c2, k):
-    return tuple(int(_lerp(c1[i], c2[i], k)) for i in range(3))
-
-
-def _shade(col, f):
-    return tuple(max(0, min(255, int(c * f))) for c in col)
-
-
-def _poly(dr, pts, fill=None, outline=None, width=3):
-    if fill:
-        dr.polygon(pts, fill=fill)
-    if outline:
-        dr.line(pts + [pts[0]], fill=outline, width=width)
-
-
-def _box3d(dr, cx, cy, cz, sx, sy, sz, ax, ay, az, col, fov=1400.0, dist=2600.0, outline=None):
-    """Kotak 3D diproyeksikan relatif ke titik tengahnya sendiri (cx, cy) — BUKAN ke pusat layar.
-    Bug lama: proyeksi selalu ke pusat frame sehingga isi kotak melompat jauh dari posisi aslinya."""
-    hx, hy, hz = sx / 2, sy / 2, sz / 2
-    raw = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
-           (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
-    faces = [(4, 5, 6, 7), (0, 1, 2, 3), (0, 4, 5, 1), (2, 6, 7, 3), (0, 3, 7, 4), (1, 2, 6, 5)]
-    light = [1.0, 0.55, 0.78, 0.85, 0.62, 0.9]
-    pts3 = []
-    for (x, y, z) in raw:
-        rx, ry, rz = _rot((x, y, z), ax, ay, az)
-        pts3.append((cx + rx, cy + ry, cz + rz))
-    proj = [_project(p, cx, cy, dist, fov) for p in pts3]
-    # urutkan wajah dari jauh ke dekat (painter)
-    def depth(f):
-        return sum(pts3[i][2] for i in f) / 4.0
-    for fi, f in enumerate(sorted(faces, key=depth)):
-        shade = light[faces.index(f)]
-        _poly(dr, [proj[i] for i in f], fill=_shade(col, shade), outline=outline)
-    return proj, pts3
-
-
-def _limb(dr, p1, p2, width, col):
-    dr.line([p1, p2], fill=col, width=width)
-    r = width // 2
-    dr.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=col)
-    dr.ellipse([p2[0] - r, p2[1] - r, p2[0] + r, p2[1] + r], fill=col)
-
-
-def draw_sphere(dr, cx, cy, r, col, outline=None):
-    """Bola 3D dengan shading radial + highlight (gaya render PNG 3D, bukan lingkaran flat)."""
-    steps = 24
-    for i in range(steps, 0, -1):
-        f = i / steps
-        rr = int(r * f)
-        shade = 1.06 - 0.5 * f
-        dr.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=_shade(col, shade))
-    hx, hy = cx - r * 0.36, cy - r * 0.4
-    hr = max(5, int(r * 0.2))
-    dr.ellipse([hx - hr, hy - int(hr * 0.7), hx + hr, hy + int(hr * 0.7)], fill=(255, 255, 255))
-    if outline:
-        dr.ellipse([cx - r, cy - r, cx + r, cy + r], outline=outline, width=4)
-
-
-def draw_character(dr, t, idx, pal, expr="happy"):
-    """Karakter gaya render PNG 3D: kepala bola membulat + wajah, badan membulat dengan shading,
-    lengan & kaki bersendi. Gerakan tergantung scene:
-      scene 1 = melambai + terkejut, scene 2 = jalan/berlari di tempat,
-      scene 3 = menunjuk layar/HP, scene 4 = berjoget merayakan.
-    Mengembalikan posisi tangan untuk menempel prop (HP/laptop/router)."""
-    cx0, gy = VW // 2, int(VH * 0.86)  # ground
-    bob = abs(_math.sin(t * 6)) * 26 if idx == 1 else _math.sin(t * 3 + idx) * 12
-    sway = _math.sin(t * 2.2 + idx * 1.3) * 0.06
-    hip_y = gy - 330 + bob * 0.4
-    chest_y = hip_y - 300
-    head_cy = chest_y - 210
-    # --- kaki (ditekun) ---
-    skin = (255, 196, 140)
-    pants = (44, 62, 120)
-    shoe = (230, 60, 90)
-    for sgn, phase in ((-1, 0.0), (1, _math.pi)):
-        hip = (cx0 + sgn * 105, hip_y)
-        if idx == 1:  # jalan di tempat
-            knee = (hip[0] + sgn * 30, hip_y + 150 + _math.sin(t * 7 + phase) * 36)
-            foot = (knee[0] + sgn * 55, gy - 8 + (22 if _math.sin(t * 7 + phase) < 0 else 0))
-        elif idx == 3:  # joget: kaki dibuka-tutup
-            step = _math.sin(t * 8) * 60
-            knee = (hip[0] + sgn * (70 + step * 0.4), hip_y + 165)
-            foot = (knee[0] + sgn * 60, gy - 6)
-        else:
-            knee = (hip[0] + sgn * 22, hip_y + 165)
-            foot = (knee[0] + sgn * 30, gy - 6)
-        _limb(dr, hip, knee, 52, pants)
-        _limb(dr, knee, foot, 44, pants)
-        # sepatu membulat
-        dr.rounded_rectangle([foot[0] - 38, foot[1] - 18, foot[0] + 74, foot[1] + 22], radius=18, fill=shoe)
-        dr.ellipse([foot[0] - 30, foot[1] - 24, foot[0] + 30, foot[1] + 8], fill=_shade(shoe, 1.15))
-    # --- badan membulat (tumpukan elips bershading, gaya PNG 3D) ---
-    shirt = [(0, 200, 255), (255, 170, 0), (140, 220, 90), (255, 90, 180)][idx % 4]
-    bx, by = cx0, (hip_y + chest_y) // 2
-    for i in range(7):
-        k = i / 6.0
-        wdt = _math.sin(_math.pi * (0.1 + 0.8 * k)) * 168
-        yy = by - 168 + i * 56
-        dr.ellipse([bx - wdt, yy - 58, bx + wdt, yy + 58],
-                   fill=_shade(shirt, 0.8 + 0.3 * _math.sin(_math.pi * k)))
-    dr.ellipse([bx - 168, by - 176, bx + 168, by + 176], outline=(20, 20, 40), width=5)
-    dr.arc([bx - 78, chest_y - 8, bx + 78, chest_y + 92], start=20, end=160, fill=_shade(shirt, 0.55), width=6)
-    # --- lengan bersendi ---
-    # Tangan kanan tergantung scene; tangan kiri pegang prop / ikut gerakan
-    sh_y = chest_y + 30
-    hands = {}
-    for side, sgn in (("L", -1), ("R", 1)):
-        sh = (cx0 + sgn * 165, sh_y)
-        if side == "R":
-            if idx == 0:  # melambai
-                el = (sh[0] + 150, sh_y - 120)
-                ha = (el[0] + 30 + _math.sin(t * 9) * 55, el[1] - 160)
-            elif idx == 1:  # jalan: tangan mengayun
-                sw = _math.sin(t * 7) * 80
-                el = (sh[0] + sgn * 55, sh_y + 150)
-                ha = (el[0] + sw * 0.6, el[1] + 130)
-            elif idx == 2:  # menunjuk ke depan/HP
-                el = (sh[0] + 120, sh_y + 70)
-                ha = (el[0] + 170, el[1] - 40 + _math.sin(t * 5) * 10)
-            else:  # joget: kedua tangan ke atas
-                el = (sh[0] + 130, sh_y - 110)
-                ha = (el[0] + 40, el[1] - 150 + _math.sin(t * 8) * 28)
-        else:
-            if idx == 3:
-                el = (sh[0] - 130, sh_y - 100)
-                ha = (el[0] - 30, el[1] - 150 + _math.sin(t * 8 + 1) * 28)
-            elif idx == 2:  # pegang HP di depan dada
-                el = (sh[0] - 60, sh_y + 160)
-                ha = (cx0 - 60, chest_y + 120)
-            else:
-                el = (sh[0] - 60, sh_y + 150)
-                ha = (el[0] - 20, el[1] + 140 + _math.sin(t * 3) * 14)
-        _limb(dr, sh, el, 46, shirt)
-        _limb(dr, el, ha, 40, skin)
-        # tangan membulat (bola kecil bershading)
-        draw_sphere(dr, ha[0], ha[1], 33, skin, outline=(120, 70, 30))
-        hands[side] = ha
-    # --- kepala bola 3D + wajah ---
-    tilt = _math.sin(t * 1.7 + idx) * 0.09 + (0.22 if idx == 0 else 0.0)
-    nod = _math.sin(t * 2.6) * 0.05
-    draw_sphere(dr, cx0, head_cy, 172, skin, outline=(120, 70, 30))
-    # wajah di sisi depan (proyeksi wajah: pakai koordinat wajah relatif kepala)
-    hx, hy = cx0, head_cy
-    eye_y = hy - 20
-    # mata
-    if expr == "wow":
-        for ex in (-62, 62):
-            dr.ellipse([hx + ex - 22, eye_y - 26, hx + ex + 22, eye_y + 26], fill=(255, 255, 255), outline=(30, 30, 30), width=4)
-            dr.ellipse([hx + ex - 9, eye_y - 9, hx + ex + 9, eye_y + 9], fill=(30, 30, 30))
-    elif expr == "dizzy":
-        for ex in (-62, 62):
-            dr.line([hx + ex - 18, eye_y - 18, hx + ex + 18, eye_y + 18], fill=(30, 30, 30), width=7)
-            dr.line([hx + ex - 18, eye_y + 18, hx + ex + 18, eye_y - 18], fill=(30, 30, 30), width=7)
-    else:  # happy: mata senyum melengkung
-        for ex in (-62, 62):
-            dr.arc([hx + ex - 26, eye_y - 20, hx + ex + 26, eye_y + 30], start=180, end=360, fill=(30, 30, 30), width=8)
-    # alis
-    brow_dy = -52 + (10 if expr == "dizzy" else 0)
-    for ex in (-62, 62):
-        dr.line([hx + ex - 30, eye_y + brow_dy, hx + ex + 30, eye_y + brow_dy - (8 if expr == "wow" else 0)], fill=(60, 35, 15), width=8)
-    # hidung
-    dr.polygon([(hx - 10, eye_y + 34), (hx + 14, eye_y + 40), (hx - 4, eye_y + 58)], fill=_shade(skin, 0.82))
-    # pipi
-    for ex in (-108, 108):
-        dr.ellipse([hx + ex - 20, eye_y + 30, hx + ex + 20, eye_y + 58], fill=(255, 140, 140))
-    # mulut
-    my = eye_y + 72
-    if expr == "wow":
-        dr.ellipse([hx - 26, my - 16, hx + 26, my + 30], fill=(120, 30, 30), outline=(60, 15, 15), width=3)
-    elif expr == "dizzy":
-        dr.arc([hx - 34, my - 8, hx + 34, my + 26], start=20, end=160, fill=(30, 30, 30), width=7)
-    else:
-        dr.arc([hx - 44, my - 26, hx + 44, my + 26], start=15, end=165, fill=(30, 30, 30), width=9)
-    # rambut: topi membulat mengikuti bentuk kepala bola
-    dr.pieslice([hx - 176, hy - 184, hx + 176, hy + 168], start=180, end=360, fill=(52, 32, 18))
-    dr.ellipse([hx - 176, hy - 184, hx + 176, hy - 40], fill=(64, 40, 22))
-    dr.rounded_rectangle([hx - 176, hy - 70, hx - 118, hy + 30], radius=24, fill=(52, 32, 18))
-    dr.rounded_rectangle([hx + 118, hy - 70, hx + 176, hy + 30], radius=24, fill=(52, 32, 18))
-    # leher
-    dr.rectangle([hx - 42, hy + 140, hx + 42, hy + 190], fill=_shade(skin, 0.88))
-    # bayangan di tanah
-    dr.ellipse([cx0 - 230, gy - 6, cx0 + 230, gy + 44], fill=(0, 0, 0))
-    return hands
-
-
-def draw_prop(dr, kind, x, y, t):
-    """Props 3D sederhana: HP (scene 3), laptop (scene 2), router WiFi (scene 1/4)."""
-    if kind == "phone":
-        dr.rounded_rectangle([x - 85, y - 140, x + 85, y + 140], radius=26, fill=(20, 20, 28), outline=(200, 200, 220), width=4)
-        dr.rounded_rectangle([x - 66, y - 112, x + 66, y + 96], radius=14, fill=(140, 230, 255))
-        dr.text((x - 44, y - 60), "AI", fill=(20, 40, 80))
-        for i in range(3):
-            yy = y - 20 + i * 34
-            dr.rounded_rectangle([x - 50, yy, x + 50 - (i * 18), yy + 16], radius=8, fill=(40, 120, 200))
-    elif kind == "laptop":
-        _box3d(dr, x, y, 0, 340, 230, 26, -0.35, 0.0, 0.0, (70, 80, 100), outline=(30, 30, 40))
-        _box3d(dr, x, y + 150, 60, 360, 24, 240, 0.12, 0.0, 0.0, (50, 56, 74), outline=(30, 30, 40))
-    elif kind == "router":
-        _box3d(dr, x, y, 0, 320, 90, 200, 0.3, -0.4, 0, (36, 44, 64), outline=(16, 18, 30))
-        for i, dx in enumerate((-90, 0, 90)):
-            spread = 46 + i * 22 + (10 if i == 1 else 0)
-            for k in range(3):
-                r = 26 + k * 30 + (_math.sin(t * 4 + k) * 4)
-                dr.arc([x + dx - r, y - 190 - r, x + dx + r, y - 190 + r], start=200, end=340,
-                       fill=(0, 230, 255) if k % 2 == 0 else (255, 0, 200), width=6)
-        for dx in (-120, -40, 40, 120):
-            dr.ellipse([x + dx - 10, y - 30, x + dx + 10, y - 10], fill=(0, 255, 170))
-
-
-EXPRS = ["wow", "happy", "happy", "dizzy"]
-
-
-def render_animation(audio, narration, idx, out_path, seed=100):
-    """Render scene video VERTIKAL berisi KARAKTER 3D bergerak + caption, durasi = audio."""
-    from PIL import Image, ImageDraw, ImageFont
+def render_animation(audio, narration, idx, out_path, seed=100, title="", total_scenes=4):
+    """Render satu scene vertikal 1080x1920 berisi karakter Three.js + caption narasi."""
     dur = audio_duration(audio)
-    frames = max(12, int(dur * 12))  # 12 fps cukup untuk 3D ringan & hemat waktu
-    pal = PALETTES[(idx + seed) % len(PALETTES)]
-    rng = _random.Random(seed + idx * 77)
-    particles = [(rng.uniform(0, VW), rng.uniform(0, VH), rng.uniform(0.6, 2.6), rng.uniform(0.2, 1.2))
-                 for _ in range(70)]
-    pass  # kubus abstrak lama diganti karakter 3D (draw_character)
-    # Caption font
-    font = None
-    for fp in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
-        if os.path.exists(fp):
-            try:
-                font = ImageFont.truetype(fp, 58)
-                break
-            except Exception:
-                pass
-    if font is None:
-        font = ImageFont.load_default()
-    caption_lines = textwrap.wrap(narration, width=24)
-
+    frames_dir = os.path.join(OUT, f"frames{idx}")
+    os.makedirs(frames_dir, exist_ok=True)
+    for old in os.listdir(frames_dir):
+        if old.startswith("f") and old.endswith(".png"):
+            os.remove(os.path.join(frames_dir, old))
+    node = _shutil.which("node")
+    if not node:
+        raise RuntimeError("node tidak ditemukan di PATH (renderer Three.js butuh Node)")
+    render_js = os.path.join(THREE_DIR, "render.mjs")
+    if not os.path.exists(render_js):
+        raise RuntimeError(f"renderer tidak ditemukan: {render_js}")
+    cmd = [node, render_js,
+           "--idx", str(idx), "--seed", str(seed), "--dur", f"{dur:.2f}",
+           "--out", frames_dir,
+           "--caption", narration,
+           "--sceneLabel", f"SCENE {idx + 1}/{total_scenes}",
+           "--title", title]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500,
+                       cwd=os.path.dirname(THREE_DIR))
+    if r.returncode != 0:
+        tail = "\n".join(((r.stderr or "") + (r.stdout or "")).splitlines()[-20:])
+        raise RuntimeError(f"renderer Three.js gagal (scene {idx+1}):\n{tail}")
+    frames = sorted(f for f in os.listdir(frames_dir) if f.startswith("f") and f.endswith(".png"))
+    if len(frames) < 6:
+        raise RuntimeError(f"renderer Three.js hanya menghasilkan {len(frames)} frame")
     tmp_video = os.path.join(OUT, f"anim{idx}.mp4")
-    tmp_dir = os.path.join(OUT, f"frames{idx}")
-    os.makedirs(tmp_dir, exist_ok=True)
-
-    for fi in range(frames):
-        t = fi / 12.0
-        # Gradasi background vertikal
-        img = Image.new("RGB", (VW, VH), pal["bg1"])
-        dr = ImageDraw.Draw(img)
-        for yy in range(0, VH, 16):
-            k = yy / VH
-            col = tuple(int(pal["bg1"][c] + (pal["bg2"][c] - pal["bg1"][c]) * k) for c in range(3))
-            dr.rectangle([0, yy, VW, yy + 16], fill=col)
-        # Grid lantai bergerak (efek synthwave): garis horizontal mendekat
-        horizon = int(VH * 0.66)
-        for gi in range(14):
-            prog = ((gi / 14.0) + (t * 0.35) % (1 / 14.0)) % 1.0
-            yy = horizon + int((VH - horizon) * (prog ** 1.8))
-            dr.line([0, yy, VW, yy], fill=pal["grid"], width=2)
-        for gx in range(-6, 7):
-            x_far = VW // 2 + gx * 90
-            x_near = VW // 2 + gx * 260
-            dr.line([x_far, horizon, x_near, VH], fill=pal["grid"], width=2)
-        # Partikel melayang naik
-        for (px, py, pr, ps) in particles:
-            yy = (py - t * 40 * ps) % VH
-            dr.ellipse([px - pr, yy - pr, px + pr, yy + pr], fill=(180, 200, 255))
-        # ===== KARAKTER 3D BERGERAK (pengganti kubus abstrak) =====
-        hands = draw_character(dr, t, idx, pal, expr=EXPRS[idx % 4])
-        # Props di tangan sesuai cerita scene (biar nyambung sama narasi)
-        if idx == 0:
-            draw_prop(dr, "router", VW // 2, int(VH * 0.32), t)
-        elif idx == 1:
-            lx, ly = hands["R"]
-            draw_prop(dr, "laptop", int(lx) + 120, int(ly) + 60, t)
-        elif idx == 2:
-            hx2, hy2 = hands["L"]
-            draw_prop(dr, "phone", int(hx2) - 40, int(hy2) - 60, t)
-        else:
-            # scene penutup: bintang-bintang perayaan
-            for bi in range(5):
-                bx = 160 + bi * 190 + _math.sin(t * 3 + bi) * 18
-                byy = 240 + (bi % 2) * 130 + _math.cos(t * 2.4 + bi) * 16
-                dr.ellipse([bx - 15, byy - 15, bx + 15, byy + 15], fill=pal["accent"])
-                dr.ellipse([bx - 6, byy - 6, bx + 6, byy + 6], fill=(255, 255, 255))
-        # Caption bawah (di atas kotak gelap)
-        if caption_lines:
-            lh = 76
-            box_h = lh * len(caption_lines) + 36
-            by = VH - box_h - 210
-            dr.rounded_rectangle([50, by, VW - 50, by + box_h], radius=28, fill=(0, 0, 0))
-            ty = by + 18
-            for line in caption_lines:
-                bbox = dr.textbbox((0, 0), line, font=font)
-                tw = bbox[2] - bbox[0]
-                dr.text(((VW - tw) // 2, ty), line, fill=(255, 255, 255), font=font)
-                ty += lh
-        img.save(os.path.join(tmp_dir, f"f{fi:04d}.png"))
-        if fi == 6:
-            img.save(os.path.join(tmp_dir, "preview.jpg"))
-
-    # Gabung frame + audio -> segmen mp4
-    run_ffmpeg(["ffmpeg", "-y", "-framerate", "12", "-i", os.path.join(tmp_dir, "f%04d.png"),
+    run_ffmpeg(["ffmpeg", "-y", "-framerate", "12", "-i", os.path.join(frames_dir, "f%04d.png"),
                 "-i", audio, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-shortest", tmp_video], f"animasi 3D scene {idx+1}")
-    # Salin ke output akhir (biar pemanggil tidak beda jalur)
-    import shutil
-    shutil.copyfile(tmp_video, out_path)
+    _shutil.copyfile(tmp_video, out_path)
     return out_path
 
 
@@ -666,7 +394,7 @@ def upload_youtube(mp4, thumb, title, description):
         "snippet": {
             "title": short_title,
             "description": description[:4800],
-            "tags": ["Shorts", "AI", "tools AI", "artificial intelligence", "tutorial AI", "AI gratis"],
+            "tags": ["Shorts", "fakta menarik", "kehidupan nyata", "cerita hidup", "relatable", "fakta unik"],
             "categoryId": "28",
         },
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
@@ -728,19 +456,19 @@ def main():
         img = os.path.join(OUT, f"scene{i}.jpg")
         wav = os.path.join(OUT, f"scene{i}.mp3")
         seg = os.path.join(OUT, f"seg{i}.mp4")
-        log(f"[scene {i+1}/{len(scenes)}] {'animasi 3D' if use_animation else 'gambar asli'} + voiceover…")
+        log(f"[scene {i+1}/{len(scenes)}] {'animasi 3D Three.js' if use_animation else 'gambar asli'} + voiceover…")
         voiceover(s["narration"], wav, voice)
         total_dur += audio_duration(wav)
         rendered = False
         if use_animation:
             try:
-                render_animation(wav, s["narration"], i, seg, seed=100 + i)
-                log(f"[animasi] scene {i+1} selesai (3D ala Three.js)")
+                render_animation(wav, s["narration"], i, seg, seed=100 + i, title=title, total_scenes=len(scenes))
+                log(f"[animasi] scene {i+1} selesai (Three.js asli, headless Chromium)")
                 rendered = True
             except Exception as e:
-                log(f"[animasi] gagal ({str(e)[:160]}) -> fallback gambar + ken burns")
+                log(f"[animasi] gagal ({str(e)[:200]}) -> fallback gambar + ken burns")
         if not rendered:
-            fetch_image(s.get("image", "artificial intelligence robot"), img, seed=100 + i)
+            fetch_image(s.get("image", "daily life people"), img, seed=100 + i)
             render_scene(img, wav, s["narration"], i, seg)
         parts.append(seg)
     log(f"[durasi] total ±{total_dur:.0f} detik (batas Shorts {SHORT_MAX_SEC})")
@@ -758,7 +486,7 @@ def main():
         log("[dry-run] selesai tanpa upload.")
         return
 
-    desc = (f"{title}\n\nShorts otomatis dari AI Agency — tips AI tiap hari.\n\n#Shorts #AI #ArtificialIntelligence #ToolsAI\n"
+    desc = (f"{title}\n\nShorts tentang kehidupan nyata dan fakta menarik dunia — cerita sehari-hari yang relate.\n\n#Shorts #FaktaMenarik #KehidupanNyata #CeritaHidup\n"
             f"Dibuat otomatis pada {datetime.now(timezone.utc).date()}")
     video_id = upload_youtube(final_mp4, thumb, title, desc)
     url = f"https://youtu.be/{video_id}"
