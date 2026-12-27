@@ -165,7 +165,7 @@ def audio_duration(path):
         return 5.0
 
 # ---------------- 4) VISUAL: gambar asli vertikal ----------------
-# Urutan: Pexels (kalau PEXELS_API_KEY diisi) -> Pollinations -> Picsum foto asli -> warna solid.
+# Urutan: Pexels (kalau PEXELS_API_KEY diisi) -> Pollinations -> Openverse (tanpa key, relevan) -> Picsum (acak) -> warna solid.
 def _save(url, out_path, timeout=60, headers=None):
     req = urllib.request.Request(url, headers=headers or {"User-Agent": "Mozilla/5.0"})
     with open(out_path, "wb") as f:
@@ -196,8 +196,25 @@ def _fetch_pollinations(prompt, out_path, seed):
     _save(url, out_path, timeout=120)
     return "pollinations"
 
+def _fetch_openverse(query, out_path, seed):
+    """Openverse (WordPress/CC images): gratis TANPA API key, hasil pencarian sesuai kata kunci.
+    Dipakai kalau PEXELS_API_KEY belum diisi dan Pollinations gagal — tetap relevan sama topik."""
+    api = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({
+        "q": query, "page_size": 10, "filter_dead": "false", "license_type": "all",
+    })
+    req = urllib.request.Request(api, headers={"User-Agent": "Mozilla/5.0 AI-Agency/1.0"})
+    data = json.loads(urllib.request.urlopen(req, timeout=45).read().decode("utf-8", "ignore"))
+    results = data.get("results") or []
+    if not results:
+        raise RuntimeError("Openverse kosong")
+    # Utamakan gambar yang cukup besar (minimal 400px), urutkan sesuai seed.
+    results = [r for r in results if r.get("url") and (r.get("height") or 0) >= 400] or results
+    pick = results[seed % len(results)]
+    _save(pick["url"], out_path, timeout=90)
+    return "openverse"
+
 def _fetch_picsum(out_path, seed):
-    # Foto asli gratis tanpa API key (Unsplash source). Selalu tersedia.
+    # Foto asli gratis tanpa API key (Unsplash source). Selalu tersedia, tapi acak/tidak sesuai topik.
     _save(f"https://picsum.photos/seed/aiagency{seed}/1080/1920", out_path, timeout=60)
     return "picsum"
 
@@ -212,6 +229,7 @@ def fetch_image(prompt, out_path, seed):
     errors = []
     for name, fn in (("pexels", lambda: _fetch_pexels(prompt, out_path, seed)),
                      ("pollinations", lambda: _fetch_pollinations(prompt, out_path, seed)),
+                     ("openverse", lambda: _fetch_openverse(prompt, out_path, seed)),
                      ("picsum", lambda: _fetch_picsum(out_path, seed))):
         try:
             src = fn()
