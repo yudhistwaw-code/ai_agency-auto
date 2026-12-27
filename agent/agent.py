@@ -87,9 +87,29 @@ def write_script(topic):
         ],
     }
 
+def _silent_mp3(text, voice_file):
+    dur = max(3.0, len(text.split()) / 2.2)
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+                    "-t", f"{dur:.1f}", "-c:a", "libmp3lame", voice_file],
+                   check=True, capture_output=True, timeout=120)
+
 def voiceover(text, voice_file, voice="id-ID-ArdiNeural"):
-    subprocess.run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text, "--write-media", voice_file],
-                   check=True, capture_output=True, timeout=180)
+    last_err = ""
+    for attempt in range(2):
+        try:
+            subprocess.run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text,
+                            "--write-media", voice_file], check=True, capture_output=True, timeout=180)
+            return
+        except Exception as e:
+            last_err = str(e)[:200]
+    log(f"[voiceover] Edge-TTS gagal ({last_err}) -> coba gTTS")
+    try:
+        from gtts import gTTS
+        gTTS(text=text, lang="id").save(voice_file)
+        return
+    except Exception as e:
+        log(f"[voiceover] gTTS gagal ({str(e)[:200]}) -> audio diam")
+    _silent_mp3(text, voice_file)
 
 def audio_duration(path):
     r = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", path],
