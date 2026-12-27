@@ -6,7 +6,8 @@ Alur: cari tren -> skrip pendek -> voiceover -> gambar asli -> render 9:16 -> up
 
 Env (GitHub Secrets):
   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YT_REFRESH_TOKEN
-  (opsional) PEXELS_API_KEY    : gambar asli gratis (https://www.pexels.com/api/) — tanpa ini pakai Picsum
+  (opsional) PEXELS_API_KEY    : hanya untuk fallback foto. Penerbitan key baru lagi pause.
+  (opsional) USE_ANIMATION=0   : matikan animasi 3D, pakai foto asli (default: animasi ON)
   (opsional) WORKER_URL        : URL situs Worker (untuk log + evaluasi)
   (opsional) DRY_RUN=1         : jalankan tanpa upload (untuk tes)
 """
@@ -224,6 +225,135 @@ def _fetch_solid(out_path, color="0x1e3a8a"):
                    check=True, capture_output=True, timeout=60)
     return "solid"
 
+# ---------------- 4b) ANIMASI 3D ala Three.js (Python + Pillow, tanpa browser) ----------------
+# Kubus wireframe berputar (proyeksi perspektif asli), orb mengorbit, grid lantai bergerak,
+# dan partikel melayang. Tidak butuh internet sama sekali -> tidak bisa gagal karena API.
+import math as _math
+import random as _random
+
+PALETTES = [
+    {"bg1": (10, 8, 32), "bg2": (24, 10, 48), "cube": (0, 240, 255), "accent": (255, 0, 200), "grid": (120, 40, 180)},
+    {"bg1": (4, 18, 24), "bg2": (8, 36, 44), "cube": (0, 255, 170), "accent": (255, 210, 0), "grid": (20, 120, 110)},
+    {"bg1": (26, 8, 20), "bg2": (44, 12, 30), "cube": (255, 170, 0), "accent": (0, 200, 255), "grid": (150, 40, 90)},
+    {"bg1": (8, 10, 30), "bg2": (12, 24, 60), "cube": (170, 120, 255), "accent": (0, 255, 200), "grid": (70, 60, 190)},
+]
+
+
+def _rot(p, ax, ay, az):
+    x, y, z = p
+    cx, sx = _math.cos(ax), _math.sin(ax)
+    y, z = y * cx - z * sx, y * sx + z * cx
+    cy, sy = _math.cos(ay), _math.sin(ay)
+    x, z = x * cy + z * sy, -x * sy + z * cy
+    cz, sz = _math.cos(az), _math.sin(az)
+    x, y = x * cz - y * sz, x * sz + y * cz
+    return (x, y, z)
+
+
+def _project(p, cx, cy, dist, fov):
+    x, y, z = p
+    s = fov / (dist - z)
+    return (cx + x * s, cy + y * s)
+
+
+def render_animation(audio, narration, idx, out_path, seed=100):
+    """Render scene video VERTIKAL berisi animasi 3D + caption, durasi = audio."""
+    from PIL import Image, ImageDraw, ImageFont
+    dur = audio_duration(audio)
+    frames = max(12, int(dur * 12))  # 12 fps cukup untuk 3D ringan & hemat waktu
+    pal = PALETTES[(idx + seed) % len(PALETTES)]
+    rng = _random.Random(seed + idx * 77)
+    particles = [(rng.uniform(0, VW), rng.uniform(0, VH), rng.uniform(0.6, 2.6), rng.uniform(0.2, 1.2))
+                 for _ in range(70)]
+    # Kubus 3D
+    S = 340.0
+    verts = [(-S, -S, -S), (S, -S, -S), (S, S, -S), (-S, S, -S),
+             (-S, -S, S), (S, -S, S), (S, S, S), (-S, S, S)]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+             (0, 4), (1, 5), (2, 6), (3, 7)]
+    # Caption font
+    font = None
+    for fp in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        if os.path.exists(fp):
+            try:
+                font = ImageFont.truetype(fp, 58)
+                break
+            except Exception:
+                pass
+    if font is None:
+        font = ImageFont.load_default()
+    caption_lines = textwrap.wrap(narration, width=24)
+
+    tmp_video = os.path.join(OUT, f"anim{idx}.mp4")
+    tmp_dir = os.path.join(OUT, f"frames{idx}")
+    os.makedirs(tmp_dir, exist_ok=True)
+    cx, cy, fov, dist = VW // 2, int(VH * 0.38), 1400.0, 2600.0
+
+    for fi in range(frames):
+        t = fi / 12.0
+        # Gradasi background vertikal
+        img = Image.new("RGB", (VW, VH), pal["bg1"])
+        dr = ImageDraw.Draw(img)
+        for yy in range(0, VH, 8):
+            k = yy / VH
+            col = tuple(int(pal["bg1"][c] + (pal["bg2"][c] - pal["bg1"][c]) * k) for c in range(3))
+            dr.rectangle([0, yy, VW, yy + 8], fill=col)
+        # Grid lantai bergerak (efek synthwave): garis horizontal mendekat
+        horizon = int(VH * 0.66)
+        for gi in range(14):
+            prog = ((gi / 14.0) + (t * 0.35) % (1 / 14.0)) % 1.0
+            yy = horizon + int((VH - horizon) * (prog ** 1.8))
+            dr.line([0, yy, VW, yy], fill=pal["grid"], width=2)
+        for gx in range(-6, 7):
+            x_far = VW // 2 + gx * 90
+            x_near = VW // 2 + gx * 260
+            dr.line([x_far, horizon, x_near, VH], fill=pal["grid"], width=2)
+        # Partikel melayang naik
+        for (px, py, pr, ps) in particles:
+            yy = (py - t * 40 * ps) % VH
+            dr.ellipse([px - pr, yy - pr, px + pr, yy + pr], fill=(180, 200, 255))
+        # Orb mengorbit kubus
+        for oi in range(3):
+            ang = t * (1.4 + oi * 0.5) + oi * 2.1 + idx
+            ox, oy = cx + _math.cos(ang) * 430, cy + _math.sin(ang) * 300
+            r = 26 - oi * 5
+            dr.ellipse([ox - r, oy - r, ox + r, oy + r], fill=pal["accent"])
+            dr.ellipse([ox - r // 2, oy - r // 2, ox + r // 2, oy + r // 2], fill=(255, 255, 255))
+        # Kubus wireframe berputar
+        ax, ay, az = t * 0.7, t * 0.9, _math.sin(t * 0.5) * 0.4
+        pts = [_project(_rot(v, ax, ay, az), cx, cy, dist, fov) for v in verts]
+        # gambar edges jauh dulu (sederhana: semua, dengan glow tebal di belakang)
+        for (a, b) in edges:
+            dr.line([pts[a], pts[b]], fill=pal["cube"], width=10)
+        for (a, b) in edges:
+            dr.line([pts[a], pts[b]], fill=(255, 255, 255), width=3)
+        for (px, py) in pts:
+            dr.ellipse([px - 9, py - 9, px + 9, py + 9], fill=pal["accent"])
+        # Caption bawah (di atas kotak gelap)
+        if caption_lines:
+            lh = 76
+            box_h = lh * len(caption_lines) + 36
+            by = VH - box_h - 210
+            dr.rounded_rectangle([50, by, VW - 50, by + box_h], radius=28, fill=(0, 0, 0))
+            ty = by + 18
+            for line in caption_lines:
+                bbox = dr.textbbox((0, 0), line, font=font)
+                tw = bbox[2] - bbox[0]
+                dr.text(((VW - tw) // 2, ty), line, fill=(255, 255, 255), font=font)
+                ty += lh
+        img.save(os.path.join(tmp_dir, f"f{fi:04d}.png"))
+
+    # Gabung frame + audio -> segmen mp4
+    run_ffmpeg(["ffmpeg", "-y", "-framerate", "12", "-i", os.path.join(tmp_dir, "f%04d.png"),
+                "-i", audio, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", tmp_video], f"animasi 3D scene {idx+1}")
+    # Salin ke output akhir (biar pemanggil tidak beda jalur)
+    import shutil
+    shutil.copyfile(tmp_video, out_path)
+    return out_path
+
+
 def fetch_image(prompt, out_path, seed):
     """Coba sumber gambar asli satu per satu; terakhir warna solid. Tidak pernah gagal total."""
     errors = []
@@ -377,24 +507,37 @@ def main():
 
     scenes = data["scenes"][:MAX_SCENES]
     voice = random.choice(["id-ID-ArdiNeural", "id-ID-GadisNeural"])
+    use_animation = os.environ.get("USE_ANIMATION", "1") != "0"  # default: animasi 3D
     parts = []
     total_dur = 0.0
     for i, s in enumerate(scenes):
         img = os.path.join(OUT, f"scene{i}.jpg")
         wav = os.path.join(OUT, f"scene{i}.mp3")
         seg = os.path.join(OUT, f"seg{i}.mp4")
-        log(f"[scene {i+1}/{len(scenes)}] gambar asli + voiceover…")
-        fetch_image(s.get("image", "artificial intelligence robot"), img, seed=100 + i)
+        log(f"[scene {i+1}/{len(scenes)}] {'animasi 3D' if use_animation else 'gambar asli'} + voiceover…")
         voiceover(s["narration"], wav, voice)
         total_dur += audio_duration(wav)
-        render_scene(img, wav, s["narration"], i, seg)
+        rendered = False
+        if use_animation:
+            try:
+                render_animation(wav, s["narration"], i, seg, seed=100 + i)
+                log(f"[animasi] scene {i+1} selesai (3D ala Three.js)")
+                rendered = True
+            except Exception as e:
+                log(f"[animasi] gagal ({str(e)[:160]}) -> fallback gambar + ken burns")
+        if not rendered:
+            fetch_image(s.get("image", "artificial intelligence robot"), img, seed=100 + i)
+            render_scene(img, wav, s["narration"], i, seg)
         parts.append(seg)
     log(f"[durasi] total ±{total_dur:.0f} detik (batas Shorts {SHORT_MAX_SEC})")
 
     final_mp4 = os.path.join(OUT, "final.mp4")
     concat_scenes(parts, final_mp4)
     thumb = os.path.join(OUT, "thumbnail.jpg")
-    make_thumbnail(os.path.join(OUT, "scene0.jpg"), title, thumb)
+    if use_animation and os.path.exists(os.path.join(OUT, "frames0", "f0000.png")):
+        make_thumbnail(os.path.join(OUT, "frames0", "f0000.png"), title, thumb)
+    else:
+        make_thumbnail(os.path.join(OUT, "scene0.jpg"), title, thumb)
     log("[render] Shorts 9:16 final.mp4 + thumbnail selesai")
 
     if DRY_RUN:
