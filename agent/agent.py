@@ -55,7 +55,6 @@ def scout_trends():
                     candidates.append(title)
         except Exception as e:
             log(f"[scout] RSS {region} gagal: {e}")
-    # Tambahkan istilah pencarian panas sebagai fallback kandidat topik
     pool = candidates + [f"5 tools AI {t} yang wajib dicoba" for t in AI_TREND_TERMS]
     random.shuffle(pool)
     return pool[0] if pool else "tools AI gratis terbaru"
@@ -81,7 +80,6 @@ def write_script(topic):
                 return data
         except Exception as e:
             log(f"[script] percobaan gagal: {e}")
-    # Cadangan templated
     return {
         "title": topic,
         "scenes": [
@@ -118,9 +116,15 @@ def fetch_image(prompt, out_path, seed):
 def wrap_text(text, width=42):
     return "\n".join(textwrap.wrap(text, width=width))
 
+def run_ffmpeg(cmd, label):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        tail = "\n".join((r.stderr or "").splitlines()[-25:])
+        raise RuntimeError(f"ffmpeg gagal di {label}:\n{tail}")
+
 def render_scene(img, audio, narration, idx, out_path):
     dur = audio_duration(audio)
-    safe = narration.replace("'", "’")
+    safe = narration.replace("'", "’").replace(":", "：")
     drawtext = (
         f"drawtext=text='{safe}':fontcolor=white:fontsize=34:line_spacing=8:"
         f"box=1:boxcolor=black@0.55:boxborderw=14:x=(w-text_w)/2:y=h-140"
@@ -129,28 +133,26 @@ def render_scene(img, audio, narration, idx, out_path):
         f"scale=1600:900:force_original_aspect_ratio=increase,crop=1600:900,"
         f"zoompan=z='min(zoom+0.0012,1.25)':d={int(dur*30)}:s=1280x720:fps=30,{drawtext}"
     )
-    subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", img, "-i", audio,
-                    "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", out_path],
-                   check=True, capture_output=True, timeout=600)
+    run_ffmpeg(["ffmpeg", "-y", "-loop", "1", "-i", img, "-i", audio,
+                "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a",
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", out_path],
+               f"render scene {idx+1}")
 
 def concat_scenes(parts, final_mp4):
     listfile = os.path.join(OUT, "concat.txt")
     with open(listfile, "w") as f:
         for p in parts:
             f.write(f"file '{os.path.abspath(p)}'\n")
-    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", listfile,
-                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", final_mp4],
-                   check=True, capture_output=True, timeout=600)
+    run_ffmpeg(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", listfile,
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", final_mp4],
+               "penggabungan scene")
 
 def make_thumbnail(img, title, out_path):
-    # Judul besar di atas gambar scene pertama
     t = title.replace("'", "’")[:60]
     vf = (f"scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
           f"drawtext=text='{t}':fontcolor=yellow:fontsize=72:fontweight=bold:"
           f"box=1:boxcolor=black@0.6:boxborderw=18:x=(w-text_w)/2:y=(h-text_h)/2")
-    subprocess.run(["ffmpeg", "-y", "-i", img, "-vf", vf, "-frames:v", "1", out_path],
-                   check=True, capture_output=True, timeout=120)
+    run_ffmpeg(["ffmpeg", "-y", "-i", img, "-vf", vf, "-frames:v", "1", out_path], "thumbnail")
 
 # ---------------- 6) UPLOAD YouTube ----------------
 def upload_youtube(mp4, thumb, title, description):
@@ -200,9 +202,21 @@ def evaluate():
     except Exception as e:
         log(f"[evaluasi] gagal: {e}")
 
+def ffmpeg_version():
+    try:
+        r = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=30)
+        return (r.stdout or "").splitlines()[0] if r.stdout else "unknown"
+    except Exception as e:
+        return f"ffmpeg error: {e}"
+
+def drawtext_ok():
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30)
+    return "drawtext" in (r.stdout or "")
+
 # ---------------- MAIN ----------------
 def main():
     log("=== AI Agency run dimulai ===")
+    log(f"[env] ffmpeg: {ffmpeg_version()} | drawtext={'OK' if drawtext_ok() else 'TIDAK ADA'} | python {sys.version.split()[0]}")
     topic = scout_trends()
     log(f"[scout] topik terpilih: {topic}")
     data = write_script(topic)
@@ -216,7 +230,13 @@ def main():
         wav = os.path.join(OUT, f"scene{i}.mp3")
         seg = os.path.join(OUT, f"seg{i}.mp4")
         log(f"[scene {i+1}] gambar + voiceover…")
-        fetch_image(s.get("image", "AI technology"), img, seed=100 + i)
+        try:
+            fetch_image(s.get("image", "AI technology"), img, seed=100 + i)
+        except Exception as e:
+            log(f"[scene {i+1}] gambar gagal ({e}) -> gambar cadangan")
+            subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                            f"color=c=0x1e3a8a:s=1280x720:d=1", "-frames:v", "1", img],
+                           check=True, capture_output=True, timeout=60)
         voiceover(s["narration"], wav, voice)
         render_scene(img, wav, s["narration"], i, seg)
         parts.append(seg)
@@ -240,4 +260,9 @@ def main():
     log("=== AI Agency run selesai ===")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        import traceback
+        log("[FATAL] " + traceback.format_exc()[-2500:])
+        raise
