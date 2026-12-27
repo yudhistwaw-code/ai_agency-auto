@@ -1,0 +1,13 @@
+{
+  "name": "ai-agency-three-renderer",
+  "private": true,
+  "type": "module",
+  "description": "Headless Three.js character renderer for AI Agency Shorts (renders via Chromium/SwiftShader in GitHub Actions).",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "puppeteer": "^23.0.0",
+    "three": "0.160.0"
+  }
+}
