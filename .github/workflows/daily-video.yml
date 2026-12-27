@@ -2,8 +2,9 @@ name: AI Agency — Video Harian Full Auto
 
 on:
   schedule:
+    # Setiap hari 02:00 UTC = 09:00 WIB (gratis, tanpa server)
     - cron: "0 2 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch: {}   # tombol "Run workflow" untuk tes manual
 
 jobs:
   buat-video:
@@ -30,6 +31,8 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           WORKER_URL: ${{ vars.WORKER_URL }}
           DRY_RUN: ${{ vars.DRY_RUN }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          USE_ANIMATION: ${{ vars.USE_ANIMATION }}
         run: python3 agent/agent.py
 
       - name: Simpan hasil (final.mp4 + thumbnail)
