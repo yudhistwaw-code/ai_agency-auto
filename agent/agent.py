@@ -256,8 +256,202 @@ def _project(p, cx, cy, dist, fov):
     return (cx + x * s, cy + y * s)
 
 
+def _lerp(a, b, k):
+    return a + (b - a) * k
+
+
+def _mix(c1, c2, k):
+    return tuple(int(_lerp(c1[i], c2[i], k)) for i in range(3))
+
+
+def _shade(col, f):
+    return tuple(max(0, min(255, int(c * f))) for c in col)
+
+
+def _poly(dr, pts, fill=None, outline=None, width=3):
+    if fill:
+        dr.polygon(pts, fill=fill)
+    if outline:
+        dr.line(pts + [pts[0]], fill=outline, width=width)
+
+
+def _box3d(dr, cx, cy, cz, sx, sy, sz, ax, ay, az, col, fov=1400.0, dist=2600.0, outline=None):
+    """Kotak 3D di-proyeksi (untuk kepala/badan/laptop/router). Mengembalikan titik-titiknya."""
+    hx, hy, hz = sx / 2, sy / 2, sz / 2
+    raw = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
+           (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
+    faces = [(4, 5, 6, 7), (0, 1, 2, 3), (0, 4, 5, 1), (2, 6, 7, 3), (0, 3, 7, 4), (1, 2, 6, 5)]
+    light = [1.0, 0.55, 0.78, 0.85, 0.62, 0.9]
+    pts3 = []
+    for (x, y, z) in raw:
+        rx, ry, rz = _rot((x, y, z), ax, ay, az)
+        pts3.append((cx + rx, cy + ry, cz + rz))
+    proj = [_project(p, VW // 2, VH // 2, dist, fov) for p in pts3]
+    # urutkan wajah dari jauh ke dekat (painter)
+    def depth(f):
+        return sum(pts3[i][2] for i in f) / 4.0
+    for fi, f in enumerate(sorted(faces, key=depth)):
+        shade = light[faces.index(f)]
+        _poly(dr, [proj[i] for i in f], fill=_shade(col, shade), outline=outline)
+    return proj, pts3
+
+
+def _limb(dr, p1, p2, width, col):
+    dr.line([p1, p2], fill=col, width=width)
+    r = width // 2
+    dr.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=col)
+    dr.ellipse([p2[0] - r, p2[1] - r, p2[0] + r, p2[1] + r], fill=col)
+
+
+def draw_character(dr, t, idx, pal, expr="happy"):
+    """Karakter low-poly 3D (ala Three.js) digambar pakai proyeksi perspektif:
+    kepala kotak + wajah, leher, badan, dua lengan bersendi (bahu-siku-tangan),
+    dua kaki bersendi (pinggul-lutut-kaki) + sepatu. Gerakan tergantung scene:
+      scene 1 = melambai + terkejut, scene 2 = jalan/berlari di tempat,
+      scene 3 = menunjuk layar/HP, scene 4 = berjoget merayakan.
+    Mengembalikan posisi tangan untuk menempel prop (HP/laptop/router)."""
+    cx0, gy = VW // 2, int(VH * 0.86)  # ground
+    bob = abs(_math.sin(t * 6)) * 26 if idx == 1 else _math.sin(t * 3 + idx) * 12
+    sway = _math.sin(t * 2.2 + idx * 1.3) * 0.06
+    hip_y = gy - 330 + bob * 0.4
+    chest_y = hip_y - 300
+    head_cy = chest_y - 210
+    # --- kaki (ditekun) ---
+    skin = (255, 196, 140)
+    pants = (44, 62, 120)
+    shoe = (230, 60, 90)
+    for sgn, phase in ((-1, 0.0), (1, _math.pi)):
+        hip = (cx0 + sgn * 105, hip_y)
+        if idx == 1:  # jalan di tempat
+            knee = (hip[0] + sgn * 30, hip_y + 150 + _math.sin(t * 7 + phase) * 36)
+            foot = (knee[0] + sgn * 55, gy - 8 + (22 if _math.sin(t * 7 + phase) < 0 else 0))
+        elif idx == 3:  # joget: kaki dibuka-tutup
+            step = _math.sin(t * 8) * 60
+            knee = (hip[0] + sgn * (70 + step * 0.4), hip_y + 165)
+            foot = (knee[0] + sgn * 60, gy - 6)
+        else:
+            knee = (hip[0] + sgn * 22, hip_y + 165)
+            foot = (knee[0] + sgn * 30, gy - 6)
+        _limb(dr, hip, knee, 52, pants)
+        _limb(dr, knee, foot, 44, pants)
+        # sepatu
+        dr.rounded_rectangle([foot[0] - 42, foot[1] - 20, foot[0] + 66, foot[1] + 22], radius=16, fill=shoe)
+    # --- badan (kotak 3D) ---
+    shirt = [(0, 200, 255), (255, 170, 0), (140, 220, 90), (255, 90, 180)][idx % 4]
+    _box3d(dr, cx0, (hip_y + chest_y) // 2, 0, 300, 330, 170, sway, _math.sin(t * 0.8) * 0.15, 0, shirt,
+           outline=(20, 20, 40))
+    # --- lengan bersendi ---
+    # Tangan kanan tergantung scene; tangan kiri pegang prop / ikut gerakan
+    sh_y = chest_y + 30
+    hands = {}
+    for side, sgn in (("L", -1), ("R", 1)):
+        sh = (cx0 + sgn * 165, sh_y)
+        if side == "R":
+            if idx == 0:  # melambai
+                el = (sh[0] + 150, sh_y - 120)
+                ha = (el[0] + 30 + _math.sin(t * 9) * 55, el[1] - 160)
+            elif idx == 1:  # jalan: tangan mengayun
+                sw = _math.sin(t * 7) * 80
+                el = (sh[0] + sgn * 55, sh_y + 150)
+                ha = (el[0] + sw * 0.6, el[1] + 130)
+            elif idx == 2:  # menunjuk ke depan/HP
+                el = (sh[0] + 120, sh_y + 70)
+                ha = (el[0] + 170, el[1] - 40 + _math.sin(t * 5) * 10)
+            else:  # joget: kedua tangan ke atas
+                el = (sh[0] + 130, sh_y - 110)
+                ha = (el[0] + 40, el[1] - 150 + _math.sin(t * 8) * 28)
+        else:
+            if idx == 3:
+                el = (sh[0] - 130, sh_y - 100)
+                ha = (el[0] - 30, el[1] - 150 + _math.sin(t * 8 + 1) * 28)
+            elif idx == 2:  # pegang HP di depan dada
+                el = (sh[0] - 60, sh_y + 160)
+                ha = (cx0 - 60, chest_y + 120)
+            else:
+                el = (sh[0] - 60, sh_y + 150)
+                ha = (el[0] - 20, el[1] + 140 + _math.sin(t * 3) * 14)
+        _limb(dr, sh, el, 46, shirt)
+        _limb(dr, el, ha, 40, skin)
+        # tangan/jari sederhana
+        dr.ellipse([ha[0] - 30, ha[1] - 30, ha[0] + 30, ha[1] + 30], fill=skin, outline=(120, 70, 30), width=3)
+        hands[side] = ha
+    # --- kepala kotak 3D + wajah ---
+    tilt = _math.sin(t * 1.7 + idx) * 0.09 + (0.22 if idx == 0 else 0.0)
+    nod = _math.sin(t * 2.6) * 0.05
+    proj, _p3 = _box3d(dr, cx0, head_cy, 0, 300, 300, 280, nod, _math.sin(t * 0.6) * 0.18, tilt, skin,
+                       outline=(120, 70, 30))
+    # wajah di sisi depan (proyeksi wajah: pakai koordinat wajah relatif kepala)
+    hx, hy = cx0, head_cy
+    eye_y = hy - 20
+    # mata
+    if expr == "wow":
+        for ex in (-62, 62):
+            dr.ellipse([hx + ex - 22, eye_y - 26, hx + ex + 22, eye_y + 26], fill=(255, 255, 255), outline=(30, 30, 30), width=4)
+            dr.ellipse([hx + ex - 9, eye_y - 9, hx + ex + 9, eye_y + 9], fill=(30, 30, 30))
+    elif expr == "dizzy":
+        for ex in (-62, 62):
+            dr.line([hx + ex - 18, eye_y - 18, hx + ex + 18, eye_y + 18], fill=(30, 30, 30), width=7)
+            dr.line([hx + ex - 18, eye_y + 18, hx + ex + 18, eye_y - 18], fill=(30, 30, 30), width=7)
+    else:  # happy: mata senyum melengkung
+        for ex in (-62, 62):
+            dr.arc([hx + ex - 26, eye_y - 20, hx + ex + 26, eye_y + 30], start=180, end=360, fill=(30, 30, 30), width=8)
+    # alis
+    brow_dy = -52 + (10 if expr == "dizzy" else 0)
+    for ex in (-62, 62):
+        dr.line([hx + ex - 30, eye_y + brow_dy, hx + ex + 30, eye_y + brow_dy - (8 if expr == "wow" else 0)], fill=(60, 35, 15), width=8)
+    # hidung
+    dr.polygon([(hx - 10, eye_y + 34), (hx + 14, eye_y + 40), (hx - 4, eye_y + 58)], fill=_shade(skin, 0.82))
+    # pipi
+    for ex in (-108, 108):
+        dr.ellipse([hx + ex - 20, eye_y + 30, hx + ex + 20, eye_y + 58], fill=(255, 140, 140))
+    # mulut
+    my = eye_y + 72
+    if expr == "wow":
+        dr.ellipse([hx - 26, my - 16, hx + 26, my + 30], fill=(120, 30, 30), outline=(60, 15, 15), width=3)
+    elif expr == "dizzy":
+        dr.arc([hx - 34, my - 8, hx + 34, my + 26], start=20, end=160, fill=(30, 30, 30), width=7)
+    else:
+        dr.arc([hx - 44, my - 26, hx + 44, my + 26], start=15, end=165, fill=(30, 30, 30), width=9)
+    # rambut: potongan di atas kepala
+    dr.rounded_rectangle([hx - 158, hy - 168, hx + 158, hy - 108], radius=26, fill=(52, 32, 18))
+    dr.rounded_rectangle([hx - 158, hy - 168, hx - 90, hy + 10], radius=20, fill=(52, 32, 18))
+    dr.rounded_rectangle([hx + 90, hy - 168, hx + 158, hy + 10], radius=20, fill=(52, 32, 18))
+    # leher
+    dr.rectangle([hx - 42, hy + 140, hx + 42, hy + 190], fill=_shade(skin, 0.88))
+    # bayangan di tanah
+    dr.ellipse([cx0 - 230, gy - 6, cx0 + 230, gy + 44], fill=(0, 0, 0))
+    return hands
+
+
+def draw_prop(dr, kind, x, y, t):
+    """Props 3D sederhana: HP (scene 3), laptop (scene 2), router WiFi (scene 1/4)."""
+    if kind == "phone":
+        dr.rounded_rectangle([x - 85, y - 140, x + 85, y + 140], radius=26, fill=(20, 20, 28), outline=(200, 200, 220), width=4)
+        dr.rounded_rectangle([x - 66, y - 112, x + 66, y + 96], radius=14, fill=(140, 230, 255))
+        dr.text((x - 44, y - 60), "AI", fill=(20, 40, 80))
+        for i in range(3):
+            yy = y - 20 + i * 34
+            dr.rounded_rectangle([x - 50, yy, x + 50 - (i * 18), yy + 16], radius=8, fill=(40, 120, 200))
+    elif kind == "laptop":
+        _box3d(dr, x, y, 0, 340, 230, 26, -0.35, 0.0, 0.0, (70, 80, 100), outline=(30, 30, 40))
+        _box3d(dr, x, y + 150, 60, 360, 24, 240, 0.12, 0.0, 0.0, (50, 56, 74), outline=(30, 30, 40))
+    elif kind == "router":
+        _box3d(dr, x, y, 0, 320, 90, 200, 0.3, -0.4, 0, (36, 44, 64), outline=(16, 18, 30))
+        for i, dx in enumerate((-90, 0, 90)):
+            spread = 46 + i * 22 + (10 if i == 1 else 0)
+            for k in range(3):
+                r = 26 + k * 30 + (_math.sin(t * 4 + k) * 4)
+                dr.arc([x + dx - r, y - 190 - r, x + dx + r, y - 190 + r], start=200, end=340,
+                       fill=(0, 230, 255) if k % 2 == 0 else (255, 0, 200), width=6)
+        for dx in (-120, -40, 40, 120):
+            dr.ellipse([x + dx - 10, y - 30, x + dx + 10, y - 10], fill=(0, 255, 170))
+
+
+EXPRS = ["wow", "happy", "happy", "dizzy"]
+
+
 def render_animation(audio, narration, idx, out_path, seed=100):
-    """Render scene video VERTIKAL berisi animasi 3D + caption, durasi = audio."""
+    """Render scene video VERTIKAL berisi KARAKTER 3D bergerak + caption, durasi = audio."""
     from PIL import Image, ImageDraw, ImageFont
     dur = audio_duration(audio)
     frames = max(12, int(dur * 12))  # 12 fps cukup untuk 3D ringan & hemat waktu
@@ -265,12 +459,7 @@ def render_animation(audio, narration, idx, out_path, seed=100):
     rng = _random.Random(seed + idx * 77)
     particles = [(rng.uniform(0, VW), rng.uniform(0, VH), rng.uniform(0.6, 2.6), rng.uniform(0.2, 1.2))
                  for _ in range(70)]
-    # Kubus 3D
-    S = 340.0
-    verts = [(-S, -S, -S), (S, -S, -S), (S, S, -S), (-S, S, -S),
-             (-S, -S, S), (S, -S, S), (S, S, S), (-S, S, S)]
-    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
-             (0, 4), (1, 5), (2, 6), (3, 7)]
+    pass  # kubus abstrak lama diganti karakter 3D (draw_character)
     # Caption font
     font = None
     for fp in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -288,17 +477,16 @@ def render_animation(audio, narration, idx, out_path, seed=100):
     tmp_video = os.path.join(OUT, f"anim{idx}.mp4")
     tmp_dir = os.path.join(OUT, f"frames{idx}")
     os.makedirs(tmp_dir, exist_ok=True)
-    cx, cy, fov, dist = VW // 2, int(VH * 0.38), 1400.0, 2600.0
 
     for fi in range(frames):
         t = fi / 12.0
         # Gradasi background vertikal
         img = Image.new("RGB", (VW, VH), pal["bg1"])
         dr = ImageDraw.Draw(img)
-        for yy in range(0, VH, 8):
+        for yy in range(0, VH, 16):
             k = yy / VH
             col = tuple(int(pal["bg1"][c] + (pal["bg2"][c] - pal["bg1"][c]) * k) for c in range(3))
-            dr.rectangle([0, yy, VW, yy + 8], fill=col)
+            dr.rectangle([0, yy, VW, yy + 16], fill=col)
         # Grid lantai bergerak (efek synthwave): garis horizontal mendekat
         horizon = int(VH * 0.66)
         for gi in range(14):
@@ -313,23 +501,24 @@ def render_animation(audio, narration, idx, out_path, seed=100):
         for (px, py, pr, ps) in particles:
             yy = (py - t * 40 * ps) % VH
             dr.ellipse([px - pr, yy - pr, px + pr, yy + pr], fill=(180, 200, 255))
-        # Orb mengorbit kubus
-        for oi in range(3):
-            ang = t * (1.4 + oi * 0.5) + oi * 2.1 + idx
-            ox, oy = cx + _math.cos(ang) * 430, cy + _math.sin(ang) * 300
-            r = 26 - oi * 5
-            dr.ellipse([ox - r, oy - r, ox + r, oy + r], fill=pal["accent"])
-            dr.ellipse([ox - r // 2, oy - r // 2, ox + r // 2, oy + r // 2], fill=(255, 255, 255))
-        # Kubus wireframe berputar
-        ax, ay, az = t * 0.7, t * 0.9, _math.sin(t * 0.5) * 0.4
-        pts = [_project(_rot(v, ax, ay, az), cx, cy, dist, fov) for v in verts]
-        # gambar edges jauh dulu (sederhana: semua, dengan glow tebal di belakang)
-        for (a, b) in edges:
-            dr.line([pts[a], pts[b]], fill=pal["cube"], width=10)
-        for (a, b) in edges:
-            dr.line([pts[a], pts[b]], fill=(255, 255, 255), width=3)
-        for (px, py) in pts:
-            dr.ellipse([px - 9, py - 9, px + 9, py + 9], fill=pal["accent"])
+        # ===== KARAKTER 3D BERGERAK (pengganti kubus abstrak) =====
+        hands = draw_character(dr, t, idx, pal, expr=EXPRS[idx % 4])
+        # Props di tangan sesuai cerita scene (biar nyambung sama narasi)
+        if idx == 0:
+            draw_prop(dr, "router", VW // 2, int(VH * 0.32), t)
+        elif idx == 1:
+            lx, ly = hands["R"]
+            draw_prop(dr, "laptop", int(lx) + 120, int(ly) + 60, t)
+        elif idx == 2:
+            hx2, hy2 = hands["L"]
+            draw_prop(dr, "phone", int(hx2) - 40, int(hy2) - 60, t)
+        else:
+            # scene penutup: bintang-bintang perayaan
+            for bi in range(5):
+                bx = 160 + bi * 190 + _math.sin(t * 3 + bi) * 18
+                byy = 240 + (bi % 2) * 130 + _math.cos(t * 2.4 + bi) * 16
+                dr.ellipse([bx - 15, byy - 15, bx + 15, byy + 15], fill=pal["accent"])
+                dr.ellipse([bx - 6, byy - 6, bx + 6, byy + 6], fill=(255, 255, 255))
         # Caption bawah (di atas kotak gelap)
         if caption_lines:
             lh = 76
@@ -343,6 +532,8 @@ def render_animation(audio, narration, idx, out_path, seed=100):
                 dr.text(((VW - tw) // 2, ty), line, fill=(255, 255, 255), font=font)
                 ty += lh
         img.save(os.path.join(tmp_dir, f"f{fi:04d}.png"))
+        if fi == 6:
+            img.save(os.path.join(tmp_dir, "preview.jpg"))
 
     # Gabung frame + audio -> segmen mp4
     run_ffmpeg(["ffmpeg", "-y", "-framerate", "12", "-i", os.path.join(tmp_dir, "f%04d.png"),
