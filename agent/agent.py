@@ -27,6 +27,17 @@ WORKER_URL = (os.environ.get("WORKER_URL") or "").rstrip("/")
 OUT = "out"
 os.makedirs(OUT, exist_ok=True)
 
+
+def strip_emoji(text):
+    """Buang emoji/simbol dari teks overlay: font Linux headless tidak punya glyph emoji (jadi kotak)."""
+    out = []
+    for ch in str(text):
+        o = ord(ch)
+        if o >= 0x1F000 or 0x2600 <= o <= 0x27BF or o in (0xFE0F, 0x200D):
+            continue
+        out.append(ch)
+    return "".join(out).strip()
+
 # ---------------- logging ke Worker (opsional) ----------------
 def log(msg):
     print(msg, flush=True)
@@ -52,84 +63,80 @@ def http_get(url, timeout=30):
 # Hook boleh pakai angka (uang/waktu/jarak) karena hidup nyata memang angka,
 # tapi angka itu harus angka kehidupan manusia (tanggal 28, jam 2 pagi, selisih 5 ribu).
 HUMAN_TOPICS = [
-    "anak kos di tanggal 28: beras tinggal segenggam, mie instan sisa dua, tapi tetap pura-pura baik-baik saja di depan ibu di telepon",
-    "ojol narik hujan-hujanan demi orderan terakhir, pulang-pulang celananya basah dan anaknya sudah tidur nungguin di teras",
-    "anak rantau nelpon ibu cuma mau bilang baik-baik saja, padahal semalam habis nangis diam-diam di kos karena rindu rumah",
-    "ibu pagi-pagi sudah masak untuk lima orang, tapi makannya terakhir — dan itu sudah biasa dari dulu",
-    "gaji tanggal 1 berasa orang kaya, tanggal 15 mulai diam, tanggal 28 sisa saldo cuma cukup buat beli bensin dan doa",
-    "ayah pensiun tiap pagi tetap bangun jam lima, duduk di teras, pura-pura sibuk padahal cuma kangen masa kerjanya",
-    "mahasiswa skripsi revisi ketujuh malam ini: dosen bilang tambahkan referensi, laptop bilang baterai low, mata bilang sudah menyerah",
-    "karyawan lembur sampai jam sebelas malam, di parkiran cuma ada motornya dan satu-satunya lampu yang belum mati",
-    "token listrik bunyi jam dua pagi, anak kos langsung bangun, isi ulang pakai sisa uang jajan minggu ini",
-    "bapak ojol dapat orderan jauh pas hujan, di-cancel berkali-kali, tapi tetap senyum bilang rezeki tidak boleh ditolak",
-    "cewek habis putus minta temannya temani ke warung kopi, bukan buat minum, cuma biar malamnya tidak sepi",
-    "ibu-ibu antri sembako sebelum subuh, tawar-menawar karena selisih lima ribu bisa buat beli tempe tambahan",
-    "anak pertama yang jadi tulang punggung keluarga: adik butuh, ibu butuh, dirinya terakhir — dan dia tetap bilang sanggup",
-    "kasur kos bocor pas hujan deras, pagi paginya bantalnya lembap tapi tetap dipakai tidur siang karena itu satu-satunya kasur",
-    "motor mogok di tengah jalan macet, didorong sendirian sambil nahan malu dan nahan harapan ada yang berhenti",
-    "pelamar kerja pertama kali: CV sudah bagus, tapi yang ditanya malah 'bisa kerja di bawah tekanan?' — padahal dia belum biasa",
-    "penjual warung kopi langganan yang hafal pesanan semua orang, tapi tidak pernah ada yang tanya dia mau pesan apa",
-    "pasangan muda baru nikah: gaji dua-duanya digabung tetap habis di kontrakan, tapi berdebatnya soal hal kecil yang lucu",
-    "nenek penjual sayur keliling yang tetap jalan pagi-pagi meski lututnya sakit, karena berhenti berarti berhenti makan",
-    "anak sekolah jalan kaki jauh ke sekolah tanpa mengeluh, sepatunya bolong tapi semangatnya tidak",
-    "suami yang pura-pura sudah makan di luar, padahal rela malam ini kelaparan demi uang kontrakan tidak kurang",
-    "karyawan yang resign bukan karena gaji kecil, tapi karena tidak pernah sempat makan siang bareng anaknya",
-    "teman SMA yang grup WhatsApp-nya sepi sebulan penuh, lalu tiba-tiba ramai hanya karena satu orang ulang tahun",
-    "ayah gaptek yang diam-diam belajar video call berkali-kali cuma supaya bisa lihat wajah cucunya tanpa malu-maluin",
-    # --- fakta menarik dunia nyata (bukan soal teknologi) ---
-    "gurita punya tiga jantung dan darahnya berwarna biru — dan dua pertiga otaknya bukan di kepala, tapi di lengan-lengannya",
-    "madagascar tidak punya satu pun lampu lalu lintas di seluruh negaranya — semua jalan raya diatur manusia dan kebiasaan",
-    "wombat pup-nya berbentuk kubus sempurna — satu-satunya hewan di dunia yang kotorannya kotak, bukan bulet",
-    "ada danau di Indonesia yang warnanya bisa berubah-ubah: kadang hijau toska, kadang merah muda, tergantung musim dan alga di dalamnya",
-    "banana sebenarnya berry, tapi stroberi bukan berry — dunia buah-buahan ternyata berbohong selama ini",
-    "di Islandia, hampir tidak ada nyamuk — dinginnya yang ekstrem membuat nyamuk tidak bisa berkembang biak di sana",
-    "pohon trembesi di satu tempat bisa menaungi area seluas lapangan bola, dan usianya bisa lebih tua dari desa di sekitarnya",
-    "udang ronggeng (mantis shrimp) bisa memukul secepat peluru — pukulyang cuma 50 milidetik itu sampai bikin air mendidih sesaat di sekitarnya",
-    "ada 1 pulau di Indonesia yang punya pasir warna pink karena campuran koral merah yang hancur halus selama ribuan tahun",
-    "ayam bisa bermimpi saat tidur, sama seperti manusia — dan mereka juga bisa cemburu, takut, dan mengingat wajah manusia",
-    "bumi berputar lebih lambat sekarang dibanding jutaan tahun lalu — satu hari di zaman dinosaurus cuma 23 jam lebih dikit",
+    "jam 02.13 token listrik bunyi 'ting' — anak kos bangun dalam gelap, saldo tinggal Rp17 ribu, akhirnya beli token Rp10 ribu dan sisanya buat pulsa darurat",
+    "tanggal 28 di kos: beras tinggal segenggam, mi instan sisa dua bungkus, tapi di telepon ibu tetap jawab 'aman kok, Bu' sambil nahan lapar",
+    "ojol kehujanan demi orderan terakhir jam 11 malam: jaket basah kuyup, HP baterai 4%, di rumah anaknya tertidur menunggu di teras pakai selimut",
+    "anak rantau jam 1 pagi: baru saja menangis rindu rumah, lima menit kemudian video call ibu dan ketawa seolah tidak terjadi apa-apa",
+    "ibu masak untuk lima orang sejak subuh, semua makan, bagian beliau terakhir — dan yang tersisa cuma tulang ayam, tetap bilang 'enak kok'",
+    "gaji masuk tanggal 1: makan enak, traktir teman; tanggal 15 mulai hitung bensin; tanggal 28 saldo cuma cukup isi token dan doa",
+    "ayah pensiun bangun jam 05.00 setiap hari, duduk di teras dengan koran lama, pura-pura sibuk supaya tidak terasa sepi sejak berhenti kerja",
+    "mahasiswa skripsi revisi ke-7 jam 12 malam: komentar dosen cuma 'tambah referensi', laptop 9%, mata perih, tapi tetap buka jurnal lagi",
+    "karyawan lembur sampai jam 23.00: parkiran tinggal motornya sendiri dan satu lampu, di jalan sepi cuma kepikiran besok meeting jam 8 lagi",
+    "anak pertama jadi tulang punggung: adik minta uang sekolah, ibu minta obat, dirinya bilang 'tenang, aku sanggup' padahal dompetnya tipis",
+    "motor mogok di lampu merah jam pulang kerja: didorong sendirian di belakang antrean mobil, malu iya, tapi tetap dorong sampai pinggir jalan",
+    "kasur kos bocor saat hujan deras tengah malam: bantal basah, pagi harinya tetap dipakai tidur siang karena itu satu-satunya kasur yang dimiliki",
+    "suami bilang 'sudah makan di luar' padahal belum makan sama sekali — uang pas-pasan itu dijaganya supaya kontrakan tidak kurang bulan ini",
+    "nenek penjual sayur keliling jalan kaki sejak jam 05.00 dengan lutut sakit: berhenti jalan berarti tidak ada beras malam ini",
+    "pelamar kerja pertama kali ditanya 'bisa kerja di bawah tekanan?' — dalam hati belum terbiasa, di mulut jawabnya mantap: 'bisa, Pak'",
+    "token berbunyi, HP lowbat, hujan di luar, dan besok ujian jam 8: tiga-tiganya datang bersamaan, tapi tetap belajar pakai lampu teras kos tetangga",
+    "bapak tukang parkir pukul 22.00 masih menunggu satu mobil terakhir: bukan karena uangnya besar, tapi besok beras di rumah harus ada",
+    "cewek baru putus: minta ditemani ke warung kopi bukan buat minum, cuma supaya naik motor pulangnya tidak terasa sepi banget",
+    "suami-istri muda ribut cuma gara-gara satu hal: siapa yang terakhir cuci piring — padahal dua-duanya capek, dan ujungnya ketawa bareng",
+    "grup WhatsApp SMA sepi sebulan penuh, lalu meledak 200 pesan dalam semalam hanya karena satu orang kirim foto lama zaman sekolah",
+    "ayah gaptek belajar video call diam-diam selama seminggu hanya supaya nanti tidak malu-maluin saat mau lihat wajah cucunya",
+    "penjual kopi langganan hafal pesanan 40 pelanggan tetap, tapi tidak pernah ada yang bertanya: 'Bapak sendiri mau minum apa?'",
+    "gurita punya tiga jantung, darah biru, dan dua pertiga otaknya justru berada di lengan-lengannya yang delapan itu",
+    "wombat adalah satu-satunya hewan yang kotorannya berbentuk kubus sempurna — dan kubus itu dipakai menandai wilayahnya",
+    "pisang secara botani termasuk berry, sedangkan stroberi justru bukan berry — definisi buah ternyata tidak sesederhana di pasar",
+    "di Islandia hampir tidak ada nyamuk, karena suhu dingin ekstrem membuat siklus hidup nyamuk tidak pernah selesai",
+    "Danau Kelimutu di Flores berubah warna dari hijau ke merah muda dari tahun ke tahun — penyebabnya alga dan aktivitas vulkanik di dasarnya",
+    "udang ronggeng memukul mangsanya secepat peluru hingga air di sekitar pukulannya mendidih sesaat, meski ukurannya cuma sejempol kaki",
+    "pasir Pantai Pink di Labuan Bajo berwarna pink bukan karena dicat, tapi campuran koral merah yang hancur halus selama ribuan tahun",
+    "ayam bisa bermimpi saat tidur seperti manusia, dan mereka mampu mengingat lebih dari 100 wajah manusia dan hewan",
+    "Madagaskar adalah negara besar tanpa satu pun lampu lalu lintas — arus di persimpangan besarnya diatur polisi dan kesepakatan antarwarga",
+    "satu pohon trembesi dewasa bisa menaungi area hingga 1.000 meter persegi, cukup untuk meneduhkan ratusan orang sekaligus",
+    "bumi berputar sedikit lebih lambat dari jutaan tahun lalu: satu hari di zaman dinosaurus hanya sekitar 23 jam",
+    "mata manusia bisa membedakan sekitar 10 juta warna, tapi otaknya sering lupa menaruh kunci di tempat yang sama",
+    "tulang manusia lebih kuat dari beton dalam ukuran yang sama — tulang seukuran kotak korek api sanggup menahan beban hingga 9 ton",
 ]
 
 def scout_trends():
-    """Prioritas: momen manusia yang relatable. Trending hanya kalau temanya kehidupan nyata."""
-    candidates = []
-    for region in ("US", "ID"):
-        try:
-            xml = http_get(f"https://www.youtube.com/feeds/videos.xml?id=trending&category=28&region={region}")
-            root = ET.fromstring(xml)
-            ns = {"a": "http://www.w3.org/2005/Atom"}
-            for entry in root.findall("a:entry", ns):
-                title = entry.findtext("a:title", default="", namespaces=ns).strip()
-                low = title.lower()
-                # Lewati daftar tools/tech generik — yang bikin topik terasa hambar.
-                if any(k in low for k in ("tools ai", "ai tools", "top 10", "best ai")):
-                    continue
-                # Ambil yang terasa manusiawi: keluarga, kerja, uang, sekolah, jalan, hujan, dll.
-                if any(k in low for k in ("mom", "dad", "family", "ibu", "ayah", "kerja", "gaji", "kos", "uang", "hujan", "sekolah", "anak", "istri", "suami", "pacar", "teman", "hidup", "life", "money", "rent", "work", "school", "home")):
-                    candidates.append(title)
-        except Exception as e:
-            log(f"[scout] RSS {region} gagal: {e}")
-    # 1 dari 5 kesempatan pakai trending manusiawi (kalau ada), sisanya momen hidup dari bank topik.
-    if candidates and random.random() < 0.2:
-        return random.choice(candidates)
+    """Selalu dari bank topik terkurasi (spesifik & manusiawi).
+    Trending RSS sengaja TIDAK dipakai: judul trending terlalu generik dan bikin video hambar."""
     return random.choice(HUMAN_TOPICS)
 
 # ---------------- 2) SCRIPT ----------------
+SCENE_MOODS = ["terkejut", "sedih", "hangat", "lucu"]
+
+def _normalize_scenes(data, topic):
+    """Pastikan tiap scene punya mood valid untuk voiceover ekspresif."""
+    scenes = data.get("scenes") or []
+    for i, sc in enumerate(scenes):
+        if isinstance(sc, dict):
+            m = str(sc.get("mood", "")).strip().lower()
+            if m not in ("terkejut", "sedih", "hangat", "lucu", "semangat", "netral"):
+                m = SCENE_MOODS[i % len(SCENE_MOODS)] if i == 0 else SCENE_MOODS[i % len(SCENE_MOODS)]
+                # scene 1 selalu terkejut (hook), sisanya bergilir sesuai alur
+                sc["mood"] = m
+            sc.setdefault("narration", "")
+            sc.setdefault("image", "daily life people")
+    data["scenes"] = scenes
+    return data
+
 def write_script(topic):
     prompt = (
-        f"Buat skrip SHORTS YouTube vertikal bahasa Indonesia tentang MOMEN HIDUP MANUSIA yang relatable ini: '{topic}'. "
-        f"Tepat {MAX_SCENES} scene, tiap narration MAKSIMAL 12 kata (total < 60 detik). "
-        "Gaya: ceritakan MANUSIANYA dulu — perasaannya, perjuangannya, humor kecilnya. "
-        "Scene 1 = hook yang bikin orang langsung merasa 'ih, itu gue banget'. "
-        "Scene tengah = momennya makin terasa (capeknya, lucunya, harunya). "
-        "Scene terakhir = penutup hangat atau punchline kecil yang bikin senyum/narik napas. "
-        "DILARANG menyebut AI, teknologi, aplikasi, atau tools sama sekali — topiknya murni kehidupan manusia / fakta dunia nyata. "
-        "JANGAN memakai pola judul daftar tool atau penjelasan teknologi. "
+        f"Tulis skrip SHORTS vertikal bahasa Indonesia dari bahan cerita/fakta ini: '{topic}'. "
+        f"Tepat {MAX_SCENES} scene. Tiap narration 16-22 kata, total durasi suara sekitar 30-45 detik. "
+        "ATURAN KUALITAS (penting): "
+        "1) Setiap scene WAJIB berisi detail konkret dari bahan di atas: jam/angka/uang/benda/dialog — jangan mengganti detail itu dengan kalimat generik seperti 'tetap kuat', 'tidak sendirian', 'hidup memang begitu'. DILARANG kalimat generik semacam itu. "
+        "2) Alur cerita: scene 1 = hook momen paling spesifik & mengejutkan dari bahan (sebut angkanya/jam-nya); scene 2 = situasi memburuk / detail yang bikin terasa capek-lucu-sedih; scene 3 = momen manusiawi kecil (kalimat yang diucapkan seseorang, atau hal kecil yang dilakukan diam-diam); scene 4 = penutup yang mengembalikan detail di scene 1 (callback) dengan punchline hangat/lucu. "
+        "3) Tiap narration = 1-2 kalimat pendek, sudut pandang orang pertama ('aku') atau penonton ikut merasakan ('kamu'), boleh ada dialog singkat dalam tanda kutip. "
+        "4) Tiap scene wajib punya field mood: salah satu dari terkejut/sedih/hangat/lucu/semangat. Scene 1 mood=terkejut. "
+        "5) DILARANG menyebut AI/teknologi/aplikasi/tools sama sekali. "
         "Balas HANYA JSON valid: "
-        '{"title":"...","scenes":[{"narration":"...","image":"..."}]}. '
-        "title = judul tentang hidup manusia / fakta menarik (boleh pakai emoji), sama sekali tidak ada kata AI/teknologi. "
-        "narration = 1 kalimat pendek per scene, sudut orang pertama atau POV. "
-        "image = kata kunci pencarian foto bahasa Inggris yang menggambarkan situasinya (2-4 kata, cth: 'tired student night')."
+        '{"title":"...","scenes":[{"narration":"...","mood":"...","image":"..."}]}. '
+        "title = judul spesifik tentang momen/fakta ini, sebut detail angkanya (cth: 'Jam 02.13 Token Listrik Bunyi'), boleh emoji. "
+        "image = kata kunci foto bahasa Inggris 2-4 kata yang menggambarkan scene itu."
     )
     urls = [
         "https://text.pollinations.ai/" + urllib.parse.quote(prompt) + "?model=openai",
@@ -141,20 +148,23 @@ def write_script(topic):
             start, end = txt.find("{"), txt.rfind("}")
             data = json.loads(txt[start : end + 1])
             if data.get("scenes"):
-                return data
+                return _normalize_scenes(data, topic)
         except Exception as e:
             log(f"[script] percobaan gagal: {e}")
-    # Cadangan templated (versi Shorts: momen manusia / fakta dunia nyata)
-    short_topic = topic.strip().rstrip(".")
-    return {
-        "title": "POV: " + short_topic[:70],
+    # Cadangan templated: pakai clause konkret dari topik, BUKAN slogan generik.
+    parts = [p.strip() for p in topic.replace(" — ", ", ").replace(": ", ", ").split(",") if p.strip()]
+    def clause(i, fallback):
+        return (parts[i] if i < len(parts) else fallback).rstrip(".!")
+    short = topic.strip().rstrip(".")
+    return _normalize_scenes({
+        "title": (parts[0][:60] if parts else short[:60]) + " #shorts",
         "scenes": [
-            {"narration": f"POV: {short_topic}!", "image": "tired person night city"},
-            {"narration": "Capeknya nyata, tapi tetap dijalani—karena hidup memang begitu.", "image": "person walking alone evening"},
-            {"narration": "Di tengah capek itu, ada satu hal kecil yang bikin tetap kuat.", "image": "warm family moment home"},
-            {"narration": "Kalau ini juga ceritamu, kamu tidak sendirian.", "image": "friends smiling together"},
+            {"narration": f"Jam itu juga momennya: {clause(0, short)}.", "mood": "terkejut", "image": "person surprised moment"},
+            {"narration": f"Lalu makin terasa — {clause(1, 'semuanya datang bersamaan, tidak pakai permisi')}.", "mood": "sedih", "image": "tired person night"},
+            {"narration": f"Sampai akhirnya ingat: {clause(2, 'ada satu hal kecil yang bikin tetap jalan')}.", "mood": "hangat", "image": "warm small moment home"},
+            {"narration": f"Dan besoknya? {clause(min(3, len(parts)-1), 'cerita yang sama terulang lagi dengan cara lucu')}.", "mood": "lucu", "image": "person smiling tired"},
         ],
-    }
+    }, topic)
 
 # ---------------- 3) VOICEOVER (Edge-TTS -> gTTS -> diam, tidak pernah gagal total) ----------------
 def _silent_mp3(text, voice_file):
@@ -163,25 +173,41 @@ def _silent_mp3(text, voice_file):
                     "-t", f"{dur:.1f}", "-c:a", "libmp3lame", voice_file],
                    check=True, capture_output=True, timeout=120)
 
-def voiceover(text, voice_file, voice="id-ID-ArdiNeural"):
+# Mood -> parameter Edge-TTS. Inilah yang bikin suara tidak datar:
+# hook lebih cepat & tinggi, sedih lebih lambat & rendah, hangat lembut, lucu ceria.
+VOICE_MOODS = {
+    "terkejut": {"rate": "+14%", "pitch": "+5Hz", "volume": "+8%"},
+    "sedih":    {"rate": "-10%", "pitch": "-3Hz", "volume": "-4%"},
+    "hangat":   {"rate": "-3%",  "pitch": "-1Hz", "volume": "+0%"},
+    "lucu":     {"rate": "+10%", "pitch": "+3Hz", "volume": "+6%"},
+    "semangat": {"rate": "+8%",  "pitch": "+2Hz", "volume": "+6%"},
+    "netral":   {"rate": "+0%",  "pitch": "+0Hz", "volume": "+0%"},
+}
+
+def voiceover(text, voice_file, voice="id-ID-ArdiNeural", mood="netral"):
+    """Edge-TTS berparameter per mood -> plain -> gTTS -> diam. Tidak pernah gagal total."""
+    p = VOICE_MOODS.get(str(mood or "netral").lower(), VOICE_MOODS["netral"])
+    attempts = [
+        ["--rate", p["rate"], "--pitch", p["pitch"], "--volume", p["volume"]],
+        [],
+    ]
     last_err = ""
-    # 1) Edge-TTS (suara natural)
-    for attempt in range(2):
-        try:
-            subprocess.run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text,
-                            "--write-media", voice_file], check=True, capture_output=True, timeout=180)
-            return
-        except Exception as e:
-            last_err = str(e)[:200]
+    for extra in attempts:
+        for _ in range(2):
+            try:
+                subprocess.run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text,
+                                *extra, "--write-media", voice_file],
+                               check=True, capture_output=True, timeout=180)
+                return
+            except Exception as e:
+                last_err = str(e)[:200]
     log(f"[voiceover] Edge-TTS gagal ({last_err}) -> coba gTTS")
-    # 2) gTTS (Google Translate TTS, gratis tanpa key)
     try:
         from gtts import gTTS
         gTTS(text=text, lang="id").save(voice_file)
         return
     except Exception as e:
         log(f"[voiceover] gTTS gagal ({str(e)[:200]}) -> audio diam")
-    # 3) Diam (durasi mengikuti panjang narasi) — video tetap jadi, tidak berhenti
     _silent_mp3(text, voice_file)
 
 def audio_duration(path):
@@ -279,7 +305,7 @@ def render_animation(audio, narration, idx, out_path, seed=100, title="", total_
            "--out", frames_dir,
            "--caption", narration,
            "--sceneLabel", f"SCENE {idx + 1}/{total_scenes}",
-           "--title", title]
+           "--title", strip_emoji(title)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500,
                        cwd=os.path.dirname(THREE_DIR))
     if r.returncode != 0:
@@ -291,7 +317,7 @@ def render_animation(audio, narration, idx, out_path, seed=100, title="", total_
     tmp_video = os.path.join(OUT, f"anim{idx}.mp4")
     run_ffmpeg(["ffmpeg", "-y", "-framerate", "12", "-i", os.path.join(frames_dir, "f%04d.png"),
                 "-i", audio, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-shortest", tmp_video], f"animasi 3D scene {idx+1}")
+                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-shortest", tmp_video], f"animasi 3D scene {idx+1}")
     _shutil.copyfile(tmp_video, out_path)
     return out_path
 
@@ -338,14 +364,18 @@ def render_scene(img, audio, narration, idx, out_path):
         f"drawtext=textfile='{txtfile}':fontcolor=white:fontsize=54:line_spacing=12:"
         f"box=1:boxcolor=black@0.55:boxborderw=22:x=(w-text_w)/2:y=h-520"
     )
+    # Crop 9% bawah dulu (di situlah watermark sumber foto berada), lalu terang/saturasi
+    # dinaikkan supaya foto tidak tampil gelap mentah seperti slideshow murahan.
     vf = (
+        f"crop=iw:ih*0.91:0:0,"
         f"scale={VW*2}:{VH*2}:force_original_aspect_ratio=increase,crop={VW*2}:{VH*2},"
-        f"zoompan=z='min(zoom+0.0015,1.3)':d={int(dur*30)}:s={VW}x{VH}:fps=30,{drawtext}"
+        f"zoompan=z='min(zoom+0.0015,1.3)':d={int(dur*30)}:s={VW}x{VH}:fps=30,"
+        f"eq=brightness=0.07:saturation=1.18:contrast=1.06,{drawtext}"
     )
     run_ffmpeg(["ffmpeg", "-y", "-loop", "1", "-i", img, "-i", audio,
                 "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-shortest", out_path],
+                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-shortest", out_path],
                f"render scene {idx+1}")
 
 def concat_scenes(parts, final_mp4):
@@ -360,7 +390,7 @@ def concat_scenes(parts, final_mp4):
 def make_thumbnail(img, title, out_path):
     # Shorts: thumbnail vertikal dari frame pertama (cukup 1080x1920 apa adanya + judul).
     tf = os.path.join(OUT, "thumb_title.txt")
-    t = title.replace("'", "’").replace(":", "：").replace("%", " persen ").replace("\\", "")
+    t = strip_emoji(title).replace("'", "’").replace(":", "：").replace("%", " persen ").replace("\\", "")
     with open(tf, "w", encoding="utf-8") as f:
         f.write("\n".join(textwrap.wrap(t, width=20)) + "\n")
     vf = (f"scale={VW}:{VH}:force_original_aspect_ratio=increase,crop={VW}:{VH},"
@@ -457,7 +487,7 @@ def main():
         wav = os.path.join(OUT, f"scene{i}.mp3")
         seg = os.path.join(OUT, f"seg{i}.mp4")
         log(f"[scene {i+1}/{len(scenes)}] {'animasi 3D Three.js' if use_animation else 'gambar asli'} + voiceover…")
-        voiceover(s["narration"], wav, voice)
+        voiceover(s["narration"], wav, voice, mood=s.get("mood", "netral"))
         total_dur += audio_duration(wav)
         rendered = False
         if use_animation:
