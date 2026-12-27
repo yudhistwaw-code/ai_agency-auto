@@ -1,0 +1,43 @@
+name: AI Agency — Video Harian Full Auto
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  buat-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg + dependensi
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python3 -m pip install -q -r agent/requirements.txt
+
+      - name: Jalankan AI Agency
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          DRY_RUN: ${{ vars.DRY_RUN }}
+        run: python3 agent/agent.py
+
+      - name: Simpan hasil (final.mp4 + thumbnail)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-harian-${{ github.run_number }}
+          path: |
+            out/final.mp4
+            out/thumbnail.jpg
+          retention-days: 7
