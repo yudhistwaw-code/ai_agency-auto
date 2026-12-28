@@ -1,0 +1,13 @@
+# Voiceover lokal (natural, bahasa Indonesia, gratis):
+#  - chatterbox-tts -> model grandhigh/Chatterbox-TTS-Indonesian (diunduh dari Hugging Face saat run pertama)
+#  - piper-tts      -> voice id_ID-news_tts-medium (fallback ringan)
+# PENTING: torch==2.6.0 + torchaudio==2.6.0 versi CPU dipasang TERPISAH di workflow
+# SEBELUM file ini (lihat .github/workflows/daily-video.yml) supaya tidak menarik wheel CUDA multi-GB.
+chatterbox-tts==0.1.7
+piper-tts>=1.9.2
+# Fallback voiceover:
+edge-tts>=6.1.12
+gTTS>=2.5
+# Upload YouTube:
+google-api-python-client>=2.100
+google-auth>=2.23
