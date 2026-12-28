@@ -2,14 +2,52 @@ name: AI Agency — Video Harian Full Auto
 
 on:
   schedule:
-    # 3x sehari (WIB = UTC+7): 09:00 pagi, 13:00 siang, 17:00 sore — gratis, tanpa server
-    - cron: "0 2 * * *"    # 09:00 WIB
-    - cron: "0 6 * * *"    # 13:00 WIB
-    - cron: "0 10 * * *"   # 17:00 WIB
-  workflow_dispatch: {}   # tombol "Run workflow" untuk tes manual
+    # Golden time penonton Amerika & Eropa (3x sehari, beda jam):
+    #   13:00 UTC = 20:00 WIB (pagi US, sore Eropa)
+    #   18:00 UTC = 01:00 WIB (makan siang US, malam Eropa)
+    #   22:00 UTC = 05:00 WIB (sepulang kerja US, malam larut Eropa)
+    # Supaya tahan terhadap cron GitHub yang suka molor / ter-drop, workflow dipicu
+    # tiap 20 menit sepanjang jendela upload (20:00–08:40 WIB), lalu job "cek-slot"
+    # yang menentukan: slot ini sudah terupload atau belum (cek langsung ke YouTube).
+    # Kalau sudah -> lewati (tidak dobel). Kalau belum -> bikin & upload (susulan).
+    - cron: "*/20 0-2,13-23 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Paksa bikin video sekarang (abaikan cek slot / jam)"
+        type: boolean
+        default: false
+
+# Hanya satu eksekusi dalam satu waktu; yang datang saat sibuk mengantre (maks 1)
+# sehingga dua run tidak pernah upload bersamaan.
+concurrency:
+  group: ai-agency-video
+  cancel-in-progress: false
 
 jobs:
+  cek-slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+      slot: ${{ steps.gate.outputs.slot }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cek slot sekarang (sudah terupload atau belum)
+        id: gate
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          FORCE: ${{ github.event.inputs.force }}
+          DRY_RUN: ${{ vars.DRY_RUN }}
+        # Hanya stdlib Python (python3 sudah ada di ubuntu-latest) -> cepat, tanpa install.
+        run: python3 agent/slot_gate.py
+
   buat-video:
+    needs: cek-slot
+    if: needs.cek-slot.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -31,7 +69,7 @@ jobs:
           path: |
             ~/.cache/huggingface
             ~/.cache/torch
-          key: tts-models-${{ runner.os }}-v1
+          key: tts-models-${{ runner.os }}-v2-en
 
       - name: Install ffmpeg + dependensi Python & Node
         run: |
@@ -67,6 +105,7 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           USE_ANIMATION: ${{ vars.USE_ANIMATION }}
           TTS_ENGINE: ${{ vars.TTS_ENGINE }}
+          AGENCY_SLOT: ${{ needs.cek-slot.outputs.slot }}
         run: python3 agent/agent.py
 
       - name: Simpan hasil (final.mp4 + thumbnail)
